@@ -299,7 +299,7 @@ function App() {
     const apiMessages = [
       { role: 'system', content: system + '\n\nRewrite the next assistant turn as a fresh continuation. Keep the required [NARRATOR] and [CHARACTER: Name] blocks separate. Do not repeat the old answer verbatim.' },
       ...prior.slice(-26).map(m => ({ role: m.role, content: m.content })),
-      ...(item.role === 'assistant' ? [{ role: 'user', content: `Please regenerate the assistant turn. Use this edited version as direction/context, not as text to copy:\n${promptText}` }] : [])
+      ...(item.role === 'assistant' ? [{ role: 'user', content: `Please regenerate the assistant turn. Use this edited version as direction/context, not as text to copy:\n${promptText}` }] : [{ role: 'user', content: promptText }])
     ];
     setBusy(true); setNotice('');
     updateChat(chatKey, current => current.slice(0, index + 1).map(m => m.id === replacementId ? { ...m, content: '', languageVersions: {}, streaming: true, error: false } : m));
@@ -402,7 +402,7 @@ function App() {
   }
   async function normalizeRoleplayReply(content, cast, language, signal) {
     const original = String(content || '').trim();
-    if (!original || /\\[(?:NARRATOR|CHARACTER\\s*:)/i.test(original)) return original;
+    if (!original || (/\\[NARRATOR\\]/i.test(original) && /\\[CHARACTER\\s*:/i.test(original))) return original;
     const names = cast.map(c => c.name).join(', ');
     try {
       const formatted = await streamChat([
