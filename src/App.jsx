@@ -50,7 +50,7 @@ function retryDelay(response, attempt) {
   return Math.min(5000, 2000 * (2 ** attempt));
 }
 
-async function streamChat(messages, onToken, signal) {
+async function streamChat(messages, onToken, signal, options = {}) {
   let attempt = 0;
   while (true) {
     await waitForRateLimit();
@@ -60,7 +60,7 @@ async function streamChat(messages, onToken, signal) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal,
-        body: JSON.stringify({ model: CHAT_MODEL, messages, stream: true, max_tokens: 1800, temperature: 0.9, top_p: 0.95 })
+        body: JSON.stringify({ model: CHAT_MODEL, messages, stream: true, max_tokens: options.maxTokens ?? 1800, temperature: 0.9, top_p: 0.95 })
       });
     } catch (error) {
       throw new Error(error.name === 'AbortError' ? 'Request cancelled.' : `Network error: ${error.message}`);
@@ -117,8 +117,9 @@ function characterSystem(characters, mode, playerName = 'You', playerDescription
   const groupRule = mode === 'group'
     ? `This is a multi-character scene. Write dialogue and actions for the characters in the cast. Keep each voice distinct. Characters may react to one another, but do not make every character speak in every turn. Never write the user's dialogue, thoughts, or actions for them.`
     : `Stay in character as ${characters[0]?.name || 'the character'}. Write natural dialogue and concise, vivid actions. Never write the user's dialogue, thoughts, or actions for them.`;
-  const languageRule = language === 'id' ? 'LANGUAGE: Write the entire roleplay in natural, everyday Bahasa Indonesia. Use casual, fluent Indonesian as people actually speak (for example aku/kamu or gue/lo only when it fits the character and setting). Avoid stiff, overly formal, translated-sounding, or textbook phrasing. Keep each character’s established personality, background, age, and individual speech style: a naturally formal or highly proper character may speak formally when that genuinely fits them. Narration must also be in natural Indonesian. Do not switch to English unless a character would naturally use a brief expression or the user asks for it.' : 'LANGUAGE: Write the roleplay in English.';
-  return `You are the roleplay engine for a fictional interactive story. Create immersive, character-led scenes with natural dialogue, continuity, emotional nuance, and sensory details. Respect the user's agency: never decide what the user says, thinks, feels, or does. Avoid repetitive disclaimers and do not break character unless asked. All characters in this story are fictional adults. Keep the scene consistent with the established setting and character facts.\n\n${languageRule}\n\n${groupRule}\n\n${formatRule}\n\n${playerRule}\n\nCAST\n${cast}\n\nThe user may steer the genre, tone, pacing, and scene. Follow their creative direction within the service's applicable usage rules.`;
+  const languageRule = language === 'id' ? 'LANGUAGE: Write in fluent, natural, everyday Bahasa Indonesia as a native Indonesian speaker would actually speak. Do not translate English sentence structures literally. Choose aku/kamu, gue/lo, saya/Anda, or omit pronouns according to the character, relationship, setting, and mood; never force slang. Use natural Indonesian word order, particles, and rhythm. Avoid textbook phrasing, stiff diction, awkward repetition, and unnecessary English. Keep each character’s established voice; a formal character may remain formal. Narration must also read naturally in Indonesian.' : 'LANGUAGE: Write in natural, conversational English.';
+  const pacingRule = `REPLY LENGTH AND PACING: Keep each turn compact, like a mobile character-chat speech bubble. Aim for 2–4 sentences total and about 70–100 words maximum; use fewer when the moment needs less. Keep narration to one brief sentence or omit it when unnecessary. Give each speaking character one concise line. In group scenes, normally let no more than two characters speak in one turn. Do not repeat context, recap previous events, over-explain feelings, stack multiple paragraphs, or narrate every tiny movement. End with a natural opening for the user to respond. Be complete, not abrupt: never cut a sentence off just to meet a length target.`;
+  return `You are the roleplay engine for a fictional interactive story. Create immersive, character-led scenes with natural dialogue, continuity, emotional nuance, and sensory details. Respect the user's agency: never decide what the user says, thinks, feels, or does. Avoid repetitive disclaimers and do not break character unless asked. All characters in this story are fictional adults. Keep the scene consistent with the established setting and character facts.\n\n${languageRule}\n\n${pacingRule}\n\n${groupRule}\n\n${formatRule}\n\n${playerRule}\n\nCAST\n${cast}\n\nThe user may steer the genre, tone, pacing, and scene. Follow their creative direction within the service's applicable usage rules.`;
 }
 
 function App() {
@@ -309,7 +310,7 @@ function App() {
       await streamChat(apiMessages, token => {
         regeneratedReply += token;
         updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: m.content + token } : m));
-      }, controller.signal);
+      }, controller.signal, { maxTokens: mode === 'group' ? 180 : 140 });
       const formatted = await normalizeRoleplayReply(regeneratedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: formatted, streaming: false, languageVersions: { [roleplayLanguage]: formatted }, edited: false } : m));
     } catch (error) {
@@ -408,7 +409,7 @@ function App() {
       const formatted = await streamChat([
         { role: 'system', content: `You are a roleplay transcript formatter, not a storyteller. Do not continue, invent, summarize, omit, or rewrite any event. Reproduce the supplied text faithfully, only inserting speaker markers and splitting it into separate blocks. Use [NARRATOR] for scene description, atmosphere, and non-spoken actions. Use [CHARACTER: Exact Name] for each character's spoken dialogue and individual action. Cast names: ${names}. Preserve original language (${language === 'id' ? 'natural everyday Bahasa Indonesia' : 'English'}), wording, punctuation, paragraph order, and dialogue. Return only the formatted transcript. Never invent a speaker.` },
         { role: 'user', content: original }
-      ], () => {}, signal);
+      ], () => {}, signal, { maxTokens: 260 });
       return /\[(?:NARRATOR|CHARACTER\s*:)/i.test(formatted) ? formatted.trim() : original;
     } catch (error) {
       console.warn('Roleplay formatting pass failed; using readable fallback:', error);
@@ -492,7 +493,7 @@ function App() {
       await streamChat(apiMessages, token => {
         generatedReply += token;
         updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m));
-      }, controller.signal);
+      }, controller.signal, { maxTokens: mode === 'group' ? 180 : 140 });
       generatedReply = await normalizeRoleplayReply(generatedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...nextHistory, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
