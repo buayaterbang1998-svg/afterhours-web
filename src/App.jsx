@@ -135,6 +135,7 @@ function App() {
   const [playerName, setPlayerName] = useState(initial.playerName);
   const [playerDescription, setPlayerDescription] = useState(initial.playerDescription);
   const [roleplayLanguage, setRoleplayLanguage] = useState(initial.roleplayLanguage);
+  const [translationBusy, setTranslationBusy] = useState(false);
   const [sceneImages, setSceneImages] = useState(initial.sceneImages);
   const [imagePrefs, setImagePrefs] = useState(initial.imagePrefs);
   const [composerMode, setComposerMode] = useState('say');
@@ -175,6 +176,56 @@ function App() {
   function updateChat(key, updater) {
     setChats(prev => ({ ...prev, [key]: typeof updater === 'function' ? updater(prev[key] || []) : updater }));
   }
+
+  async function changeRoleplayLanguage(nextLanguage) {
+    if (!['en', 'id'].includes(nextLanguage) || nextLanguage === roleplayLanguage || translationBusy) return;
+    const sourceLanguage = roleplayLanguage;
+    setTranslationBusy(true);
+    setNotice('');
+    try {
+      const translatedChats = { ...chats };
+      for (const [key, messages] of Object.entries(chats)) {
+        const prepared = messages.map(item => {
+          const versions = { ...(item.languageVersions || {}) };
+          if (typeof item.content === 'string' && item.content) versions[sourceLanguage] = item.content;
+          const cached = versions[nextLanguage];
+          return { ...item, languageVersions: versions, content: cached || item.content, needsTranslation: !cached && Boolean(item.content?.trim()) };
+        });
+        const pending = prepared.map((item, index) => item.needsTranslation ? index : -1).filter(index => index >= 0);
+        for (let offset = 0; offset < pending.length; offset += 2) {
+          const indexes = pending.slice(offset, offset + 2);
+          const entries = indexes.map(index => ({ index, role: prepared[index].role, text: prepared[index].content }));
+          const from = sourceLanguage === 'id' ? 'Bahasa Indonesia' : 'English';
+          const to = nextLanguage === 'id' ? 'Bahasa Indonesia' : 'English';
+          const raw = await streamChat([
+            { role: 'system', content: `You are a precise roleplay conversation translator. Translate the supplied message texts from ${from} to ${to}. Return ONLY valid JSON in this exact shape: {"translations":[{"index":0,"text":"translated text"}]}. Preserve meaning, tone, emotion, formatting, paragraph breaks, roleplay actions, and speaker separation. Keep character names, proper nouns, and all structural markers exactly unchanged, especially [NARRATOR], [CHARACTER: Full Name], and the marker portion of bracketed action tags. Translate the natural-language content, including user messages and narration. For Bahasa Indonesia, use natural everyday conversational Indonesian, not stiff textbook language; preserve a character's naturally formal voice when appropriate. Do not add, omit, summarize, or answer any message.` },
+            { role: 'user', content: JSON.stringify({ messages: entries }) }
+          ], () => {});
+          const cleaned = raw.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+          const parsed = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1));
+          if (!Array.isArray(parsed.translations)) throw new Error('The translator returned an invalid result.');
+          for (const translated of parsed.translations) {
+            const index = Number(translated.index);
+            if (!indexes.includes(index) || typeof translated.text !== 'string' || !translated.text.trim()) continue;
+            prepared[index].content = translated.text.trim();
+            prepared[index].languageVersions[nextLanguage] = translated.text.trim();
+            prepared[index].needsTranslation = false;
+          }
+          if (indexes.some(index => prepared[index].needsTranslation)) throw new Error('A message could not be translated. Your conversation has not been changed.');
+        }
+        prepared.forEach(item => { delete item.needsTranslation; });
+        translatedChats[key] = prepared;
+      }
+      setChats(translatedChats);
+      setRoleplayLanguage(nextLanguage);
+      setNotice(nextLanguage === 'id' ? 'Conversation translated into Bahasa Indonesia.' : 'Conversation translated into English.');
+    } catch (error) {
+      setNotice(`Could not translate the conversation: ${error.message}`);
+    } finally {
+      setTranslationBusy(false);
+    }
+  }
+
   function selectCharacter(id) {
     setActiveId(id); setMode('single'); setMobileSidebar(false); setNotice('');
   }
@@ -231,7 +282,7 @@ function App() {
   function saveMessageEdit(item) {
     const updated = messageDraft.trim();
     if (!updated) return;
-    updateChat(chatKey, list => list.map(m => m.id === item.id ? { ...m, content: updated, edited: true } : m));
+    updateChat(chatKey, list => list.map(m => m.id === item.id ? { ...m, content: updated, languageVersions: { [roleplayLanguage]: updated }, edited: true } : m));
     setEditingMessageId(null); setMessageDraft('');
   }
   async function regenerateMessage(item) {
@@ -251,11 +302,11 @@ function App() {
       ...(item.role === 'assistant' ? [{ role: 'user', content: `Please regenerate the assistant turn. Use this edited version as direction/context, not as text to copy:\n${promptText}` }] : [])
     ];
     setBusy(true); setNotice('');
-    updateChat(chatKey, current => current.slice(0, index + 1).map(m => m.id === replacementId ? { ...m, content: '', streaming: true, error: false } : m));
+    updateChat(chatKey, current => current.slice(0, index + 1).map(m => m.id === replacementId ? { ...m, content: '', languageVersions: {}, streaming: true, error: false } : m));
     const controller = new AbortController(); abortRef.current = controller;
     try {
       await streamChat(apiMessages, token => updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: m.content + token } : m)), controller.signal);
-      updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, edited: false } : m));
+      updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, languageVersions: { [roleplayLanguage]: m.content }, edited: false } : m));
     } catch (error) {
       updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, error: true, content: m.content || `Could not regenerate: ${error.message}` } : m));
       setNotice(error.message);
@@ -373,14 +424,14 @@ function App() {
     const text = composerMode === 'do' ? `[My character's action: ${rawText}] Continue the scene by reacting to this action. Do not decide any additional actions or dialogue for my character.` : rawText;
     setMessage(''); setNotice(''); setBusy(true);
     const key = chatKey;
-    const userMessage = { id: uid(), role: 'user', content: text, createdAt: Date.now() };
+    const userMessage = { id: uid(), role: 'user', content: text, languageVersions: { [roleplayLanguage]: text }, createdAt: Date.now() };
     const assistantId = uid();
     const prior = chats[key] || [];
     const nextHistory = [...prior, userMessage];
     updateChat(key, [...nextHistory, { id: assistantId, role: 'assistant', content: '', createdAt: Date.now(), streaming: true }]);
     const memory = storyMemories[key];
     const memoryPrompt = memory ? `\n\nSTORY MEMORY (continuity facts from earlier chapters; treat as established canon):\nPEOPLE: ${memory.people || 'No saved people notes.'}\nCHAPTERS: ${(memory.chapters || []).join('\n')}\nLAST REPLY: ${memory.lastReply || 'None'}` : '';
-    const system = characterSystem(selectedCast, mode, playerName, playerDescription) + memoryPrompt;
+    const system = characterSystem(selectedCast, mode, playerName, playerDescription, roleplayLanguage) + memoryPrompt;
     const apiMessages = [
       { role: 'system', content: system },
       ...nextHistory.slice(-28).map(m => ({ role: m.role, content: m.content }))
@@ -393,7 +444,7 @@ function App() {
         generatedReply += token;
         updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m));
       }, controller.signal);
-      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, streaming: false } : m));
+      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...nextHistory, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
     } catch (error) {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || `I couldn't get a reply: ${error.message}`, error: true, streaming: false } : m));
@@ -535,7 +586,7 @@ function App() {
     {mobileSidebar && <button className="scrim" aria-label="Close menu" onClick={() => setMobileSidebar(false)}/>}
 
     <main className="main-panel">
-      <header className="topbar"><div className="top-left"><button className="icon-btn menu-btn" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div className="breadcrumb">Stories <span>/</span> <b>{mode === 'group' ? 'Group scene' : 'Character chat'}</b></div></div><div className="top-actions"><span className="status-pill"><i/> AI CONNECTED</span><label className="soft-btn" style={{display:'flex',alignItems:'center',gap:6,padding:'7px 9px',fontSize:12}}>Roleplay language<select aria-label="Roleplay language" value={roleplayLanguage} onChange={e => setRoleplayLanguage(e.target.value)} style={{background:'transparent',color:'inherit',border:0,font:'inherit',maxWidth:105}}><option value="en">English</option><option value="id">Bahasa Indonesia</option></select></label><button className="soft-btn memory-open-btn" title="Story memory" onClick={() => setShowStoryMemory(true)}><BookOpen size={15}/> Memory</button><button className="icon-btn" title="Export memory" onClick={exportMemory}><Download size={17}/></button></div></header>
+      <header className="topbar"><div className="top-left"><button className="icon-btn menu-btn" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div className="breadcrumb">Stories <span>/</span> <b>{mode === 'group' ? 'Group scene' : 'Character chat'}</b></div></div><div className="top-actions"><span className="status-pill"><i/> AI CONNECTED</span><label className="soft-btn" style={{display:'flex',alignItems:'center',gap:6,padding:'7px 9px',fontSize:12}}>Roleplay language<select aria-label="Roleplay language" value={roleplayLanguage} onChange={e => changeRoleplayLanguage(e.target.value)} disabled={translationBusy} style={{background:'transparent',color:'inherit',border:0,font:'inherit',maxWidth:105}}><option value="en">English</option><option value="id">Bahasa Indonesia</option></select>{translationBusy && <small style={{fontSize:10,opacity:.8}}> Translating…</small>}</label><button className="soft-btn memory-open-btn" title="Story memory" onClick={() => setShowStoryMemory(true)}><BookOpen size={15}/> Memory</button><button className="icon-btn" title="Export memory" onClick={exportMemory}><Download size={17}/></button></div></header>
       <section className="chat-area">
         <div className="chat-heading"><div className="heading-person">{mode === 'group' ? <div className="group-avatars">{selectedCast.slice(0,3).map(c => <div key={c.id} className="tiny-avatar">{c.image ? <img src={c.image} alt=""/> : c.name[0]}</div>)}</div> : <div className="large-avatar">{activeCharacter?.image ? <img src={activeCharacter.image} alt=""/> : activeCharacter?.name?.split(' ').map(x => x[0]).slice(0,2).join('')}</div>}<div><h1>{headerTitle}</h1><p>{headerSub}</p></div></div><div className="heading-actions">{mode === 'single' && activeCharacter && <button className="soft-btn" onClick={() => beginEdit(activeCharacter)}><Pencil size={15}/> Edit</button>}<button className="soft-btn" onClick={() => { setImageKind('portrait'); setImagePrompt(''); setShowImagePrompt(v => !v); }}><ImageIcon size={15}/> Portrait</button><button className="soft-btn" onClick={() => { setImageKind('scene'); setImagePrompt(''); setShowImagePrompt(true); }}><WandSparkles size={15}/> Scene</button><button className="icon-btn" title="Clear conversation" onClick={clearCurrentChat}><Trash2 size={16}/></button></div></div>
         {mode === 'group' && <div className="group-banner"><Users size={16}/> <span>Group scene with {selectedCast.map(c => c.name).join(', ')}</span><button onClick={() => setShowGroupPicker(true)}>Switch characters</button></div>}
