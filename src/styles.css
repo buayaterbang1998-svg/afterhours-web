@@ -337,3 +337,12 @@ html{height:100%;background:#111116}body{min-height:100%;min-height:100dvh;overs
  .jump-cast-list { grid-template-columns:1fr; max-height:36vh; }
  .jump-modal { padding:16px; }
 }
+
+
+/* Per-message delete and one-step undo */
+.message-tools .delete-message-btn{border-color:#70413d;background:#2b1d1c;color:#e6aaa2}
+.message-tools .delete-message-btn:hover{border-color:#c66b60;background:#3a211f;color:#fff}
+.message-undo-bar{display:flex;align-items:center;gap:10px;margin:8px 14px;padding:10px 12px;border:1px solid #665044;border-radius:10px;background:#29221f;color:#eadfd4;font-size:12px}
+.message-undo-bar button{border:1px solid #8d725d;border-radius:7px;background:#3b3029;color:#f5d5a5;padding:6px 11px;font:inherit;font-weight:700}
+.message-undo-bar button:hover{background:#514034}
+.message-undo-bar .undo-dismiss{margin-left:auto;padding:5px 7px;background:transparent;border-color:transparent;color:#b9aaa0}
