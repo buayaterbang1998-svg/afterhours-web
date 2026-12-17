@@ -112,3 +112,56 @@ html{height:100%;background:#111116}body{min-height:100%;min-height:100dvh;overs
   .message { scroll-margin-top: 22px; }
   .message-content { overflow-wrap: anywhere; }
 }
+
+
+/* Mobile fallback: use normal document scrolling instead of nested fixed-height
+   panels. This prevents Android browser bars/header layers from covering messages. */
+@media (max-width: 800px) {
+  html, body, #root { height: auto !important; min-height: 100% !important; }
+  body { overflow-y: auto !important; }
+  .app-shell {
+    display: flex !important;
+    height: auto !important;
+    min-height: 100svh !important;
+    min-height: 100dvh !important;
+    overflow: visible !important;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .main-panel {
+    min-height: 100svh !important;
+    min-height: 100dvh !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .topbar {
+    position: relative !important;
+    flex: 0 0 57px !important;
+    min-height: 57px;
+  }
+  .chat-area {
+    display: flex !important;
+    flex: 1 0 auto !important;
+    height: auto !important;
+    min-height: calc(100svh - 57px) !important;
+    min-height: calc(100dvh - 57px) !important;
+    overflow: visible !important;
+  }
+  .messages-wrap {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    min-height: 34vh;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 22px 3px 28px !important;
+    scroll-padding-top: 0 !important;
+  }
+  .message-list { padding-top: 0 !important; }
+  .composer-area { flex: 0 0 auto !important; }
+}
+@media (max-width: 520px) {
+  .app-shell { min-height: 100svh !important; min-height: 100dvh !important; }
+  .main-panel { min-height: 100svh !important; min-height: 100dvh !important; }
+  .chat-area { min-height: calc(100svh - 55px) !important; min-height: calc(100dvh - 55px) !important; }
+  .messages-wrap { min-height: 30vh; padding-top: 20px !important; }
+  .topbar { flex-basis: 55px !important; }
+}
