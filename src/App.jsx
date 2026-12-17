@@ -456,9 +456,9 @@ function App() {
   function buildMemoryPrompt(memory) {
     if (!memory) return '';
     const castHistory = (memory.cast || []).map(c => c.name + ': ' + (c.status === 'present' ? 'currently present' : 'offstage; remains part of this story')).join('\n');
-    const events = (memory.events || []).slice(-18).map(e => e.type + ': ' + e.name).join('\n');
+    const events = (memory.events || []).filter(e => !e.announced).slice(-18).map(e => e.type + ': ' + e.name).join('\n');
     const knowledge = Object.entries(memory.characterKnowledge || {}).map(([name, notes]) => name + ' knows: ' + (Array.isArray(notes) ? notes.join('; ') : String(notes || ''))).join('\n');
-    return '\n\nSTORY MEMORY — ESTABLISHED CANON\nPEOPLE & RELATIONSHIPS: ' + (memory.people || 'No saved people notes.') + '\nIMPORTANT FACTS: ' + ((memory.facts || []).join('\n') || 'None saved.') + '\nPINNED FACTS (never discard): ' + ((memory.pinnedFacts || []).join('\n') || 'None.') + '\nTOPICS & OPEN THREADS: ' + ((memory.topics || []).join('\n') || 'None saved.') + '\nCHAPTERS: ' + ((memory.chapters || []).join('\n') || 'No chapter summaries yet.') + '\nLAST IMPORTANT MOMENT: ' + (memory.lastReply || 'None.') + '\nCAST STATUS: ' + (castHistory || 'Use the currently selected cast.') + '\nCAST EVENTS: ' + (events || 'No recorded entrances or exits.') + '\nCHARACTER-SPECIFIC KNOWLEDGE: ' + (knowledge || 'No separate knowledge notes yet.') + '\nKnowledge rule: a character may only act on facts they personally witnessed, were told, or could reasonably know. Never reveal another character’s private secrets to them without an in-story reason. Offstage characters remain part of continuity but must not appear physically or speak in the current scene until they return.';
+    return '\n\nSTORY MEMORY — ESTABLISHED CANON\nPEOPLE & RELATIONSHIPS: ' + (memory.people || 'No saved people notes.') + '\nIMPORTANT FACTS: ' + ((memory.facts || []).join('\n') || 'None saved.') + '\nPINNED FACTS (never discard): ' + ((memory.pinnedFacts || []).join('\n') || 'None.') + '\nTOPICS & OPEN THREADS: ' + ((memory.topics || []).join('\n') || 'None saved.') + '\nCHAPTERS: ' + ((memory.chapters || []).join('\n') || 'No chapter summaries yet.') + '\nLAST IMPORTANT MOMENT: ' + (memory.lastReply || 'None.') + '\nCAST STATUS: ' + (castHistory || 'Use the currently selected cast.') + '\nCAST EVENTS: ' + (events || 'No recorded entrances or exits.') + '\nCHARACTER-SPECIFIC KNOWLEDGE: ' + (knowledge || 'No separate knowledge notes yet.') + '\nPending cast transitions: ' + (events || 'None.') + '\nWhen a cast transition is pending, naturally acknowledge the character entering, leaving, or returning in the next scene beat without restarting the story. Knowledge rule: a character may only act on facts they personally witnessed, were told, or could reasonably know. Never reveal another character’s private secrets to them without an in-story reason. Offstage characters remain part of continuity but must not appear physically or speak in the current scene until they return.';
   }
   function saveMemoryEdit() {
     const value = memoryEditDraft.trim();
@@ -472,6 +472,7 @@ function App() {
   function editMemoryTab() { const m = currentMemory(); setMemoryEditDraft(memoryTab === 'people' ? (m.people || '') : memoryTab === 'chapters' ? (m.chapters || []).join('\n') : (m.lastReply || '')); setMemoryEditing(true); }
   function togglePinnedFact(fact) { setStoryMemories(prev => { const old = prev[chatKey] || currentMemory(); const pinned = old.pinnedFacts || []; return { ...prev, [chatKey]: { ...old, pinnedFacts: pinned.includes(fact) ? pinned.filter(x => x !== fact) : [...pinned, fact] } }; }); }
   function forgetFact(fact) { setStoryMemories(prev => { const old = prev[chatKey] || currentMemory(); return { ...prev, [chatKey]: { ...old, facts: (old.facts || []).filter(x => x !== fact), pinnedFacts: (old.pinnedFacts || []).filter(x => x !== fact) } }; }); }
+  function acknowledgeCastEvents(key) { setStoryMemories(prev => { const old = prev[key]; if (!old?.events?.some(e => !e.announced)) return prev; return { ...prev, [key]: { ...old, events: old.events.map(e => ({ ...e, announced: true })) } }; }); }
   function updateStoryCast() {
     const key = activeStoryKey || legacyGroupKey;
     const old = storyMemories[key] || { people: '', facts: [], topics: [], pinnedFacts: [], chapters: [], lastReply: '', characterKnowledge: {}, cast: [], events: [] };
@@ -560,6 +561,7 @@ function App() {
       generatedReply = await normalizeRoleplayReply(generatedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...nextHistory, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
+      acknowledgeCastEvents(key);
     } catch (error) {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || `I couldn't get a reply: ${error.message}`, error: true, streaming: false } : m));
       setNotice(error.message);
@@ -592,6 +594,7 @@ function App() {
       generatedReply = await normalizeRoleplayReply(generatedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...prior, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
+      acknowledgeCastEvents(key);
     } catch (error) {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || "I couldn't continue the story: " + error.message, error: true, streaming: false } : m));
       setNotice(error.message);
@@ -978,8 +981,8 @@ function App() {
   }
   function startGroup() {
     if (groupIds.length < 2) { setNotice('Choose at least two characters for a group scene.'); return; }
-    const key = activeStoryKey || legacyGroupKey; setActiveStoryKey(key); setMode('group'); setShowGroupPicker(false); setMobileSidebar(false);
-    if (mode !== 'group') { const old = storyMemories[key] || { people: '', facts: [], topics: [], pinnedFacts: [], chapters: [], lastReply: '', characterKnowledge: {}, cast: [], events: [] }; if (!(old.cast || []).length) { const cast = groupIds.map(id => characters.find(item => item.id === id)).filter(Boolean).map(item => ({ id: item.id, name: item.name, status: 'present', joinedAt: Date.now() })); setStoryMemories(prev => ({ ...prev, [key]: { ...old, cast } })); } } else updateStoryCast();
+    const key = activeStoryKey || legacyGroupKey; setActiveStoryKey(key); setMode('group');
+    updateStoryCast();
   }
 
   const headerTitle = mode === 'group' ? selectedCast.map(c => c.name).join(' · ') : activeCharacter?.name || 'Choose a character';
