@@ -70,3 +70,13 @@ html{height:100%;background:#111116}body{min-height:100%;min-height:100dvh;overs
 /* Story continuity memory panel */
 .memory-open-btn{padding:7px 10px;font-size:10px}.story-memory-modal{width:min(100%,560px);background:#241f1d;border-color:#55483f}.story-memory-modal .modal-header h2{font-size:25px}.story-memory-modal .modal-header p{max-width:390px;line-height:1.6}.memory-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:5px;background:#1b1918;border-radius:30px;margin:18px 0 22px}.memory-tabs button{border:1px solid transparent;border-radius:24px;background:transparent;color:#b7aca2;padding:10px 7px;font-size:12px}.memory-tabs button.active{border-color:#756357;background:#3a302b;color:#f2e9df;box-shadow:0 4px 20px #0003}.memory-content{min-height:190px;max-height:48vh;overflow:auto;color:#e7ddd3;font-size:14px;line-height:1.8;white-space:pre-wrap}.memory-content p{margin:0}.memory-content ol{padding-left:22px;margin:0}.memory-content li{padding:0 0 14px 5px;margin-bottom:12px;border-bottom:1px solid #4b403a}.memory-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #51453e;padding-top:14px;margin-top:18px;color:#a99d92;font-size:10px}.memory-footer .soft-btn{white-space:nowrap}
 @media(max-width:520px){.memory-open-btn{font-size:0;padding:8px}.memory-open-btn svg{width:17px;height:17px}.story-memory-modal{padding:18px}.memory-content{max-height:52vh}}
+
+
+/* Per-speaker portraits inside roleplay dialogue blocks */
+.roleplay-block.spoken-block{display:flex;align-items:flex-start;gap:10px;padding:10px 12px}
+.speaker-avatar{width:34px;height:34px;flex:0 0 34px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#514039;color:#f2d9c8;border:1px solid #80695b;font-size:11px;font-weight:700;letter-spacing:.3px}
+.speaker-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.spoken-copy{min-width:0;flex:1}
+.spoken-copy .block-speaker{margin-top:1px}
+.roleplay-block.narrator-block{display:block;margin-left:4px;padding:11px 14px;background:rgba(159,132,111,.12);border-left:3px solid #9b8170;border-radius:4px 10px 10px 4px;color:#c7b9ad;font-style:italic}
+@media(max-width:520px){.speaker-avatar{width:30px;height:30px;flex-basis:30px}.roleplay-block.spoken-block{gap:8px;padding:9px 10px}}
