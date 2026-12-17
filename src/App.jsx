@@ -851,7 +851,7 @@ function App() {
           const outputFormat = String(firstImage?.output_format || firstImage?.format || job?.output_format || 'png').toLowerCase();
           const mimeSubtype = outputFormat === 'jpg' ? 'jpeg' : outputFormat;
           const mimeType = ['png', 'jpeg', 'webp', 'gif'].includes(mimeSubtype) ? mimeSubtype : 'png';
-          const base64Payload = rawBase64.replace(/^data:image\\/[^;]+;base64,/i, '').replace(/\\s/g, '');
+          const base64Payload = rawBase64.replace(/^data:image\/[^;]+;base64,/i, '').replace(/\s/g, '');
           url = `data:image/${mimeType};base64,${base64Payload}`;
         } else if (!imageUrl) {
           const responseKeys = Object.keys(job || {}).join(', ') || 'none';
