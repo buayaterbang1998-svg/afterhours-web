@@ -333,9 +333,9 @@ function App() {
       // Legacy replies without speaker tags: separate quoted speech and
       // character-name dialogue lines from surrounding scene prose.
       const castNames = selectedCast.map(c => c.name).filter(Boolean);
-      const lines = raw.split(/\\n+/);
+      const lines = raw.split(/\n+/);
       const parsedLines = lines.map(line => {
-        const clean = line.trim().replace(/^\\*\\*(.+?)\\*\\*\\s*:/, '$1:');
+        const clean = line.trim().replace(/^\*\*(.+?)\*\*\s*:/, '$1:');
         const speaker = castNames.find(name => clean.toLocaleLowerCase().startsWith(name.toLocaleLowerCase() + ':'));
         return speaker
           ? { type: 'character', label: speaker, speaker: findSpeaker(speaker), body: clean.slice(speaker.length + 1).trim() }
@@ -344,7 +344,7 @@ function App() {
       if (parsedLines.some(part => part.type === 'character')) {
         let prose = [];
         const flushProse = () => {
-          const body = prose.join('\\n').trim();
+          const body = prose.join('\n').trim();
           if (body) blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body });
           prose = [];
         };
@@ -354,7 +354,7 @@ function App() {
         }
         flushProse();
       } else {
-        const quotePattern = /(“[^”]+”|「[^」]+」|『[^』]+』|«[^»]+»|"[^"\\n]{2,}")/g;
+        const quotePattern = /(“[^”]+”|「[^」]+」|『[^』]+』|«[^»]+»|"[^"\n]{2,}")/g;
         const fallback = selectedCast[0] || characters[0];
         let cursor = 0, match;
         while ((match = quotePattern.exec(raw)) !== null) {
@@ -380,7 +380,7 @@ function App() {
         if (/^NARRATOR$/i.test(labelText)) {
           blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body });
         } else {
-          const name = labelText.replace(/^CHARACTER\\s*:\\s*/i, '').trim();
+          const name = labelText.replace(/^CHARACTER\s*:\s*/i, '').trim();
           blocks.push({ type: 'character', label: name, speaker: findSpeaker(name), body });
         }
       });
@@ -402,14 +402,14 @@ function App() {
   }
   async function normalizeRoleplayReply(content, cast, language, signal) {
     const original = String(content || '').trim();
-    if (!original || (/\\[NARRATOR\\]/i.test(original) && /\\[CHARACTER\\s*:/i.test(original))) return original;
+    if (!original || (/\[NARRATOR\]/i.test(original) && /\[CHARACTER\s*:/i.test(original))) return original;
     const names = cast.map(c => c.name).join(', ');
     try {
       const formatted = await streamChat([
         { role: 'system', content: `You are a roleplay transcript formatter, not a storyteller. Do not continue, invent, summarize, omit, or rewrite any event. Reproduce the supplied text faithfully, only inserting speaker markers and splitting it into separate blocks. Use [NARRATOR] for scene description, atmosphere, and non-spoken actions. Use [CHARACTER: Exact Name] for each character's spoken dialogue and individual action. Cast names: ${names}. Preserve original language (${language === 'id' ? 'natural everyday Bahasa Indonesia' : 'English'}), wording, punctuation, paragraph order, and dialogue. Return only the formatted transcript. Never invent a speaker.` },
         { role: 'user', content: original }
       ], () => {}, signal);
-      return /\\[(?:NARRATOR|CHARACTER\\s*:)/i.test(formatted) ? formatted.trim() : original;
+      return /\[(?:NARRATOR|CHARACTER\s*:)/i.test(formatted) ? formatted.trim() : original;
     } catch (error) {
       console.warn('Roleplay formatting pass failed; using readable fallback:', error);
       return original;
