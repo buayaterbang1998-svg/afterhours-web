@@ -113,7 +113,7 @@ async function streamChat(messages, onToken, signal) {
 function characterSystem(characters, mode, playerName = 'You', playerDescription = '', language = 'en') {
   const cast = characters.map(c => `CHARACTER: ${c.name} (age ${c.age || 'adult'})\nROLE: ${c.role}\nPERSONALITY: ${c.personality}\nBACKGROUND: ${c.background}\nAPPEARANCE: ${c.appearance}`).join('\n\n');
   const playerRule = `The user plays as ${playerName || 'You'}. User character details: ${playerDescription || 'Not specified; let the user define themselves through their actions.'}. Never speak or act for this user character.`;
-  const formatRule = `FORMAT EVERY RESPONSE USING CLEAR SEPARATE BLOCKS. Use [NARRATOR] on its own line for scene description, atmosphere, and actions that are not spoken dialogue. Use [CHARACTER: Full Name] on its own line before each character's spoken dialogue and their individual action. Never put narrator text inside a character block. In group scenes, label each speaking character by name. You may alternate narrator and character blocks naturally. Do not include labels for the user's dialogue. Keep blocks readable and do not write the user's thoughts, words, or actions.`;
+  const formatRule = `MANDATORY OUTPUT FORMAT — this is required, not optional. Separate every scene/narration/action paragraph from spoken dialogue. Start each narration/action block with [NARRATOR] on its own line. Start every character's dialogue/action block with [CHARACTER: Exact Character Name] on its own line. Example: [NARRATOR] The rain taps against the window.\\n[CHARACTER: Maya Chen] “You came back.”\\n[NARRATOR] She looks away, hiding a smile.\\n[CHARACTER: Alex Rivera] “I told you I would.” Never combine narration and spoken dialogue in one block. In group scenes, give every speaker their own correctly named block. Use both narrator and character blocks whenever the response contains both. Do not add labels for the user's messages. Do not write the user's thoughts, words, or actions.`;
   const groupRule = mode === 'group'
     ? `This is a multi-character scene. Write dialogue and actions for the characters in the cast. Keep each voice distinct. Characters may react to one another, but do not make every character speak in every turn. Never write the user's dialogue, thoughts, or actions for them.`
     : `Stay in character as ${characters[0]?.name || 'the character'}. Write natural dialogue and concise, vivid actions. Never write the user's dialogue, thoughts, or actions for them.`;
@@ -306,7 +306,9 @@ function App() {
     const controller = new AbortController(); abortRef.current = controller;
     try {
       await streamChat(apiMessages, token => updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: m.content + token } : m)), controller.signal);
-      updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, languageVersions: { [roleplayLanguage]: m.content }, edited: false } : m));
+      const completed = (chats[chatKey] || []).find(m => m.id === replacementId)?.content || '';
+      const formatted = await normalizeRoleplayReply(completed, selectedCast, roleplayLanguage, controller.signal);
+      updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: formatted, streaming: false, languageVersions: { [roleplayLanguage]: formatted }, edited: false } : m));
     } catch (error) {
       updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, error: true, content: m.content || `Could not regenerate: ${error.message}` } : m));
       setNotice(error.message);
@@ -323,35 +325,63 @@ function App() {
         c.name?.toLocaleLowerCase().replace(/\s+/g, ' ').trim() === normalized
       );
     };
-    if (!matches.length) {
-      const fallback = selectedCast[0] || characters[0];
-      return <div className="roleplay-line character-line">
-        <div className="speaker-avatar" aria-hidden="true">
-          {fallback?.image ? <img src={fallback.image} alt="" /> : (fallback?.name?.trim()?.[0] || '✦')}
-        </div>
-        <div className="roleplay-bubble character-bubble">
-          <div className="block-speaker">{fallback?.name || 'CHARACTER'}</div>
-          <div>{raw}</div>
-        </div>
-      </div>;
-    }
     const blocks = [];
-    if (raw.slice(0, matches[0].index).trim()) {
-      blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body: raw.slice(0, matches[0].index).trim() });
-    }
-    matches.forEach((match, index) => {
-      const labelText = match[1].trim();
-      const bodyStart = match.index + match[0].length;
-      const bodyEnd = index + 1 < matches.length ? matches[index + 1].index : raw.length;
-      const body = raw.slice(bodyStart, bodyEnd).trim();
-      if (!body) return;
-      if (/^NARRATOR$/i.test(labelText)) {
-        blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body });
+    if (!matches.length) {
+      // Legacy replies without speaker tags: separate quoted speech and
+      // character-name dialogue lines from surrounding scene prose.
+      const castNames = selectedCast.map(c => c.name).filter(Boolean);
+      const lines = raw.split(/\\n+/);
+      const parsedLines = lines.map(line => {
+        const clean = line.trim().replace(/^\\*\\*(.+?)\\*\\*\\s*:/, '$1:');
+        const speaker = castNames.find(name => clean.toLocaleLowerCase().startsWith(name.toLocaleLowerCase() + ':'));
+        return speaker
+          ? { type: 'character', label: speaker, speaker: findSpeaker(speaker), body: clean.slice(speaker.length + 1).trim() }
+          : { type: 'text', body: line };
+      });
+      if (parsedLines.some(part => part.type === 'character')) {
+        let prose = [];
+        const flushProse = () => {
+          const body = prose.join('\\n').trim();
+          if (body) blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body });
+          prose = [];
+        };
+        for (const part of parsedLines) {
+          if (part.type === 'character') { flushProse(); if (part.body) blocks.push(part); }
+          else prose.push(part.body);
+        }
+        flushProse();
       } else {
-        const name = labelText.replace(/^CHARACTER\s*:\s*/i, '').trim();
-        blocks.push({ type: 'character', label: name, speaker: findSpeaker(name), body });
+        const quotePattern = /(“[^”]+”|「[^」]+」|『[^』]+』|«[^»]+»|"[^"\\n]{2,}")/g;
+        const fallback = selectedCast[0] || characters[0];
+        let cursor = 0, match;
+        while ((match = quotePattern.exec(raw)) !== null) {
+          const before = raw.slice(cursor, match.index).trim();
+          if (before) blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body: before });
+          blocks.push({ type: 'character', label: fallback?.name || 'CHARACTER', speaker: fallback, body: match[0] });
+          cursor = match.index + match[0].length;
+        }
+        const after = raw.slice(cursor).trim();
+        if (after) blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body: after });
+        if (!blocks.length && raw) blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body: raw });
       }
-    });
+    } else {
+      if (raw.slice(0, matches[0].index).trim()) {
+        blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body: raw.slice(0, matches[0].index).trim() });
+      }
+      matches.forEach((match, index) => {
+        const labelText = match[1].trim();
+        const bodyStart = match.index + match[0].length;
+        const bodyEnd = index + 1 < matches.length ? matches[index + 1].index : raw.length;
+        const body = raw.slice(bodyStart, bodyEnd).trim();
+        if (!body) return;
+        if (/^NARRATOR$/i.test(labelText)) {
+          blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body });
+        } else {
+          const name = labelText.replace(/^CHARACTER\\s*:\\s*/i, '').trim();
+          blocks.push({ type: 'character', label: name, speaker: findSpeaker(name), body });
+        }
+      });
+    }
     return blocks.map((block, idx) => block.type === 'narrator'
       ? <div className="roleplay-line narrator-line" key={idx}>
           <div className="roleplay-bubble narrator-bubble">
@@ -367,6 +397,22 @@ function App() {
           </div>
         </div>);
   }
+  async function normalizeRoleplayReply(content, cast, language, signal) {
+    const original = String(content || '').trim();
+    if (!original || /\\[(?:NARRATOR|CHARACTER\\s*:)/i.test(original)) return original;
+    const names = cast.map(c => c.name).join(', ');
+    try {
+      const formatted = await streamChat([
+        { role: 'system', content: `You are a roleplay transcript formatter, not a storyteller. Do not continue, invent, summarize, omit, or rewrite any event. Reproduce the supplied text faithfully, only inserting speaker markers and splitting it into separate blocks. Use [NARRATOR] for scene description, atmosphere, and non-spoken actions. Use [CHARACTER: Exact Name] for each character's spoken dialogue and individual action. Cast names: ${names}. Preserve original language (${language === 'id' ? 'natural everyday Bahasa Indonesia' : 'English'}), wording, punctuation, paragraph order, and dialogue. Return only the formatted transcript. Never invent a speaker.` },
+        { role: 'user', content: original }
+      ], () => {}, signal);
+      return /\\[(?:NARRATOR|CHARACTER\\s*:)/i.test(formatted) ? formatted.trim() : original;
+    } catch (error) {
+      console.warn('Roleplay formatting pass failed; using readable fallback:', error);
+      return original;
+    }
+  }
+
   function currentMemory() { return storyMemories[chatKey] || { people: '', chapters: [], lastReply: '' }; }
 
   async function refreshStoryMemory(key, history, cast) {
@@ -444,7 +490,8 @@ function App() {
         generatedReply += token;
         updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m));
       }, controller.signal);
-      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
+      generatedReply = await normalizeRoleplayReply(generatedReply, selectedCast, roleplayLanguage, controller.signal);
+      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...nextHistory, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
     } catch (error) {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || `I couldn't get a reply: ${error.message}`, error: true, streaming: false } : m));
