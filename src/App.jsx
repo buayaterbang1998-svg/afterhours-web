@@ -158,6 +158,9 @@ function App() {
   const [imagePrompt, setImagePrompt] = useState('');
   const [showImagePrompt, setShowImagePrompt] = useState(false);
   const [showGroupPicker, setShowGroupPicker] = useState(false);
+  const [showJumpPicker, setShowJumpPicker] = useState(false);
+  const [jumpLocation, setJumpLocation] = useState('');
+  const [jumpCastIds, setJumpCastIds] = useState([]);
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
   const abortRef = useRef(null);
@@ -505,6 +508,84 @@ function App() {
     }
   }
 
+  async function continueStory() {
+    if (busy || !selectedCast.length || !activeMessages.length) return;
+    const key = chatKey;
+    const prior = chats[key] || [];
+    const assistantId = uid();
+    updateChat(key, [...prior, { id: assistantId, role: 'assistant', content: '', createdAt: Date.now(), streaming: true }]);
+    setBusy(true); setNotice('');
+    const memory = storyMemories[key];
+    const memoryPrompt = memory ? '\n\nSTORY MEMORY:\nPEOPLE: ' + (memory.people || '') + '\nCHAPTERS: ' + (memory.chapters || []).join('\n') + '\nLAST REPLY: ' + (memory.lastReply || '') : '';
+    const system = characterSystem(selectedCast, mode, playerName, playerDescription, roleplayLanguage) + memoryPrompt;
+    const instruction = roleplayLanguage === 'id'
+      ? 'Lanjutkan cerita otomatis dari momen terakhir. Narator yang memimpin: bila terasa alami, pindahkan waktu atau adegan ke momen/tempat berikutnya dengan transisi singkat. Biarkan karakter yang ada bereaksi dan berbicara secara alami. Jangan menulis dialog, pikiran, perasaan, atau tindakan tokoh pengguna. Jangan meminta pengguna mengulang konteks. Buat satu giliran singkat dan beri ruang bagi pengguna untuk merespons.'
+      : 'Continue the story automatically from the exact last moment. Let the narrator lead: when natural, move time or transition to the next scene/place with a brief transition. Let the current characters react and speak naturally. Never write dialogue, thoughts, feelings, or actions for the user character. Do not ask the user to repeat context. Keep this turn concise and leave room for the user to respond.';
+    const controller = new AbortController(); abortRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 120_000);
+    let generatedReply = '';
+    try {
+      await streamChat([{ role: 'system', content: system }, ...prior.slice(-28).map(m => ({ role: m.role, content: m.content })), { role: 'user', content: instruction }], token => {
+        generatedReply += token;
+        updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m));
+      }, controller.signal, { maxTokens: mode === 'group' ? 180 : 140 });
+      generatedReply = await normalizeRoleplayReply(generatedReply, selectedCast, roleplayLanguage, controller.signal);
+      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
+      refreshStoryMemory(key, [...prior, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
+    } catch (error) {
+      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || "I couldn't continue the story: " + error.message, error: true, streaming: false } : m));
+      setNotice(error.message);
+    } finally {
+      clearTimeout(timeout); abortRef.current = null; setBusy(false);
+    }
+  }
+
+  async function jumpToScene() {
+    const location = jumpLocation.trim();
+    const castIds = [...new Set(jumpCastIds)].filter(id => characters.some(c => c.id === id));
+    const targetCast = castIds.map(id => characters.find(c => c.id === id)).filter(Boolean);
+    if (!location) { setNotice('Enter a place to jump into.'); return; }
+    if (!targetCast.length) { setNotice('Choose at least one character for the new scene.'); return; }
+    if (busy) return;
+    const targetMode = targetCast.length > 1 ? 'group' : 'single';
+    const targetGroupIds = targetCast.map(c => c.id);
+    const targetActiveId = targetCast[0].id;
+    const targetKey = targetMode === 'group' ? 'group:' + [...targetGroupIds].sort().join(',') : targetActiveId;
+    const oldKey = chatKey;
+    const prior = chats[oldKey] || [];
+    const assistantId = uid();
+    const history = [...prior, { id: assistantId, role: 'assistant', content: '', createdAt: Date.now(), streaming: true }];
+    setChats(prev => ({ ...prev, [targetKey]: history }));
+    if (targetMode === 'group') { setGroupIds(targetGroupIds); setMode('group'); }
+    else { setActiveId(targetActiveId); setMode('single'); }
+    const oldMemory = storyMemories[oldKey] || storyMemories[targetKey];
+    if (oldMemory && oldKey !== targetKey) setStoryMemories(prev => ({ ...prev, [targetKey]: oldMemory }));
+    setShowJumpPicker(false); setMobileSidebar(false); setBusy(true); setNotice('');
+    const memoryPrompt = oldMemory ? '\n\nSTORY MEMORY:\nPEOPLE: ' + (oldMemory.people || '') + '\nCHAPTERS: ' + (oldMemory.chapters || []).join('\n') + '\nLAST REPLY: ' + (oldMemory.lastReply || '') : '';
+    const system = characterSystem(targetCast, targetMode, playerName, playerDescription, roleplayLanguage) + memoryPrompt;
+    const instruction = roleplayLanguage === 'id'
+      ? 'Pindahkan cerita ke lokasi baru: ' + location + '. Buat transisi narator yang singkat dan alami dari adegan sebelumnya ke tempat ini. Pertahankan kesinambungan, hubungan, kejadian, dan ingatan cerita. Hanya karakter berikut yang hadir dan boleh berdialog: ' + targetCast.map(c => c.name).join(', ') + '. Biarkan mereka memulai interaksi yang masuk akal di lokasi baru. Jangan menulis dialog, pikiran, atau tindakan tokoh pengguna. Jangan membuat ringkasan panjang.'
+      : 'Move the story to this new location: ' + location + '. Use a brief, natural narrator-led transition from the previous scene to this place. Preserve continuity, relationships, events, and story memory. Only these selected characters are present and may speak: ' + targetCast.map(c => c.name).join(', ') + '. Let them begin a plausible interaction at the new location. Do not write dialogue, thoughts, or actions for the user character. Do not give a long recap.';
+    const controller = new AbortController(); abortRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 120_000);
+    let generatedReply = '';
+    try {
+      await streamChat([{ role: 'system', content: system }, ...prior.slice(-28).map(m => ({ role: m.role, content: m.content })), { role: 'user', content: instruction }], token => {
+        generatedReply += token;
+        setChats(prev => ({ ...prev, [targetKey]: (prev[targetKey] || []).map(m => m.id === assistantId ? { ...m, content: m.content + token } : m) }));
+      }, controller.signal, { maxTokens: targetMode === 'group' ? 180 : 140 });
+      generatedReply = await normalizeRoleplayReply(generatedReply, targetCast, roleplayLanguage, controller.signal);
+      setChats(prev => ({ ...prev, [targetKey]: (prev[targetKey] || []).map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m) }));
+      refreshStoryMemory(targetKey, [...prior, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], targetCast);
+      setJumpLocation('');
+    } catch (error) {
+      setChats(prev => ({ ...prev, [targetKey]: (prev[targetKey] || []).map(m => m.id === assistantId ? { ...m, content: m.content || "I couldn't move the scene: " + error.message, error: true, streaming: false } : m) }));
+      setNotice(error.message);
+    } finally {
+      clearTimeout(timeout); abortRef.current = null; setBusy(false);
+    }
+  }
+
   async function generateImage() {
     const target = selectedCast[0] || activeCharacter;
     if (!target) return;
@@ -655,6 +736,7 @@ function App() {
         </div>
         {notice && <div className="notice"><AlertCircle size={15}/><span>{notice}</span><button onClick={() => setNotice('')}><X size={14}/></button></div>}
         <div className="composer-area"><form className="composer" onSubmit={sendMessage}><div className="composer-mode"><button type="button" className={composerMode === 'say' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('say')}>Say</button><button type="button" className={composerMode === 'do' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('do')}>Do</button><span>{composerMode === 'say' ? 'Write dialogue or speak to the scene' : 'Describe your character’s action'}</span></div><textarea ref={inputRef} value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(e); } }} placeholder={composerMode === 'do' ? 'Describe what your character does…' : (mode === 'group' ? 'Say something to the group…' : `Say something to ${activeCharacter?.name || 'your character'}…`)} rows={2}/>{replySuggestions.length > 0 && <div className="reply-suggestions"><div className="reply-suggestions-heading">Choose a reply · tap to use it</div>{replySuggestions.map((option, index) => <button type="button" className="reply-suggestion" key={index} onClick={() => { setMessage(option.text); setReplySuggestions([]); inputRef.current?.focus(); }}><span>{option.tone}</span><strong>{option.text}</strong></button>)}<button type="button" className="reply-suggestions-close" onClick={() => setReplySuggestions([])}>Dismiss suggestions</button></div>}<div className="composer-footer"><div className="composer-hint"> <span>↵</span> send <span className="hint-divider">·</span> shift + ↵ new line</div><div className="composer-buttons"><button type="button" className="soft-btn" onClick={generateReplySuggestions} disabled={busy || replyBusy || !(chats[chatKey] || []).length}><Sparkles size={14}/>{replyBusy ? 'Thinking…' : 'AI suggest replies'}</button>{busy && <button type="button" className="soft-btn stop-btn" onClick={() => abortRef.current?.abort()}>Stop</button>}<button type="submit" className="send-btn" disabled={!message.trim() || busy}><Send size={16}/><span>{busy ? 'Thinking' : 'Send'}</span></button></div></div></form><div className="footer-disclaimer">AI-generated roleplay · Character memory and chats are stored locally in this browser</div></div>
+        <div className="story-controls"><button type="button" className="continue-story-btn" onClick={continueStory} disabled={busy || !activeMessages.length}>{busy ? 'Working…' : '↻ Continue story'}</button><button type="button" className="jump-scene-btn" onClick={() => { setJumpCastIds(selectedCast.map(c => c.id)); setJumpLocation(''); setShowJumpPicker(true); }} disabled={busy}>Jump into: <strong>Choose a place…</strong> →</button></div>
       </section>
     </main>
 
@@ -662,6 +744,7 @@ function App() {
 
     {showCreator && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowCreator(false); }}><form className="modal creator-modal" onSubmit={saveCharacter}><div className="modal-header"><div><div className="eyebrow">CHARACTER WORKSHOP</div><h2>{editingId ? 'Edit character' : 'Create a character'}</h2></div><button type="button" className="icon-btn" onClick={() => setShowCreator(false)}><X size={18}/></button></div><div className="profile-upload full-field"><div className="profile-preview">{draft.image ? <img src={draft.image} alt="Character portrait preview"/> : <UserRound size={25}/>}</div><div><strong>Character profile picture</strong><p>Attach a photo from your phone or choose a generated portrait.</p><label className="upload-btn">Choose image<input type="file" accept="image/*" onChange={e => handleProfileUpload(e.target.files?.[0])}/></label>{draft.image && <button type="button" className="remove-image" onClick={() => setDraft(prev => ({ ...prev, image: '' }))}>Remove picture</button>}</div></div><div className="form-grid"><label>Name<input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Evelyn Hart"/></label><label>Role<input value={draft.role} onChange={e => setDraft({ ...draft, role: e.target.value })} placeholder="e.g. Architect"/></label><label>Age <input value={draft.age} onChange={e => setDraft({ ...draft, age: e.target.value })} placeholder="25"/></label><label>Tagline<input value={draft.tagline} onChange={e => setDraft({ ...draft, tagline: e.target.value })} placeholder="A few words about them"/></label><label className="full-field">Personality<textarea required rows={3} value={draft.personality} onChange={e => setDraft({ ...draft, personality: e.target.value })} placeholder="Traits, mannerisms, speech style, likes and dislikes…"/></label><label className="full-field">Backstory<textarea rows={3} value={draft.background} onChange={e => setDraft({ ...draft, background: e.target.value })} placeholder="Where they come from and what matters to them…"/></label><label className="full-field">Appearance / image prompt<textarea rows={2} value={draft.appearance} onChange={e => setDraft({ ...draft, appearance: e.target.value })} placeholder="Realistic visual description for portrait generation…"/></label><label className="full-field">Opening greeting<textarea rows={2} value={draft.greeting} onChange={e => setDraft({ ...draft, greeting: e.target.value })} placeholder="What they say when the story begins…"/></label></div><div className="modal-actions">{editingId && <button type="button" className="danger-text" onClick={() => { deleteCharacter(editingId); setShowCreator(false); }}><Trash2 size={15}/> Delete</button>}<button type="button" className="soft-btn" onClick={() => setShowCreator(false)}>Cancel</button><button type="submit" className="primary-btn"><Check size={16}/>{editingId ? 'Save changes' : 'Create character'}</button></div></form></div>}
 
+    {showJumpPicker && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowJumpPicker(false); }}><div className="modal jump-modal"><div className="modal-header"><div><div className="eyebrow">SCENE TRANSITION</div><h2>Jump into a new place</h2><p>The narrator will move the story there while keeping its memories and continuity.</p></div><button className="icon-btn" onClick={() => setShowJumpPicker(false)}><X size={18}/></button></div><label className="jump-location-label">Where should the next scene happen?<input autoFocus value={jumpLocation} onChange={e => setJumpLocation(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && jumpLocation.trim()) jumpToScene(); }} placeholder="e.g. a quiet beach at sunset, Tokyo, their apartment…"/></label><div className="jump-cast-heading">Who should be in this scene?</div><div className="jump-cast-list">{characters.map(c => <label key={c.id} className="jump-cast-option"><input type="checkbox" checked={jumpCastIds.includes(c.id)} onChange={e => setJumpCastIds(ids => e.target.checked ? [...ids, c.id] : ids.filter(id => id !== c.id))}/><span className="avatar">{c.image ? <img src={c.image} alt=""/> : c.name.split(' ').map(x => x[0]).slice(0,2).join('')}</span><span><strong>{c.name}</strong><small>{c.role}</small></span></label>)}</div><div className="modal-actions"><span className="selection-count">{jumpCastIds.length} selected</span><button className="soft-btn" onClick={() => setShowJumpPicker(false)}>Cancel</button><button className="primary-btn" onClick={jumpToScene} disabled={!jumpLocation.trim() || !jumpCastIds.length || busy}>Jump to scene →</button></div></div></div>}
     {showGroupPicker && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowGroupPicker(false); }}><div className="modal group-modal"><div className="modal-header"><div><div className="eyebrow">MULTI-CHARACTER STORY</div><h2>Choose your cast</h2><p>Select as many characters as you want for one shared scene.</p></div><button className="icon-btn" onClick={() => setShowGroupPicker(false)}><X size={18}/></button></div><div className="picker-list">{characters.map(c => <button key={c.id} className={`picker-row ${groupIds.includes(c.id) ? 'picker-selected' : ''}`} onClick={() => toggleGroup(c.id)}><div className="avatar">{c.image ? <img src={c.image} alt=""/> : c.name.split(' ').map(x => x[0]).slice(0,2).join('')}</div><div className="character-meta"><strong>{c.name}</strong><small>{c.role}</small></div><span className="check-circle">{groupIds.includes(c.id) ? <Check size={14}/> : ''}</span></button>)}</div><div className="modal-actions"><span className="selection-count">{groupIds.length} selected</span><button className="primary-btn" onClick={startGroup} disabled={groupIds.length < 2}>Start group scene <Users size={15}/></button></div></div></div>}
   </div>;
 }
