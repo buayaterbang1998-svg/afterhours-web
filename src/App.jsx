@@ -843,17 +843,23 @@ function App() {
           }
           return null;
         };
+        const imageList = Array.isArray(job?.images) ? job.images : [];
+        const firstImage = imageList[0];
+        const rawBase64 = typeof firstImage?.b64_json === 'string' ? firstImage.b64_json.trim() : '';
         const imageUrl = findImageUrl(job?.images) || findImageUrl(job);
-        if (!imageUrl) {
+        if (!imageUrl && rawBase64) {
+          const outputFormat = String(firstImage?.output_format || firstImage?.format || job?.output_format || 'png').toLowerCase();
+          const mimeSubtype = outputFormat === 'jpg' ? 'jpeg' : outputFormat;
+          const mimeType = ['png', 'jpeg', 'webp', 'gif'].includes(mimeSubtype) ? mimeSubtype : 'png';
+          const base64Payload = rawBase64.replace(/^data:image\\/[^;]+;base64,/i, '').replace(/\\s/g, '');
+          url = `data:image/${mimeType};base64,${base64Payload}`;
+        } else if (!imageUrl) {
           const responseKeys = Object.keys(job || {}).join(', ') || 'none';
-          const imageList = Array.isArray(job?.images) ? job.images : [];
-          const firstImage = imageList[0];
           const imageDetails = firstImage && typeof firstImage === 'object'
             ? `first image fields: ${Object.keys(firstImage).join(', ') || 'none'}`
             : `images count: ${imageList.length}; first image type: ${typeof firstImage}`;
           throw new Error(`Kyrune finished but its images field contained no supported URL. Response fields: ${responseKeys}; ${imageDetails}. Please share this message so I can fix the mapping.`);
-        }
-        if (imageUrl.startsWith('data:image/')) {
+        } else if (imageUrl.startsWith('data:image/')) {
           url = imageUrl;
         } else {
           setNotice('Kyrune finished. Retrieving your image…');
