@@ -31,6 +31,7 @@ function loadState() {
     mode: saved.mode === 'group' ? 'group' : 'single',
     playerName: saved.playerName || 'You',
     playerDescription: saved.playerDescription || '',
+    roleplayLanguage: saved.roleplayLanguage === 'id' ? 'id' : 'en',
     sceneImages: saved.sceneImages && typeof saved.sceneImages === 'object' ? saved.sceneImages : {},
     imagePrefs: safeParse(localStorage.getItem(IMAGE_PREF_KEY), { provider: 'free', model: 'z-image-turbo', size: '1024x1024', key: '' })
   };
@@ -109,14 +110,15 @@ async function streamChat(messages, onToken, signal) {
   }
 }
 
-function characterSystem(characters, mode, playerName = 'You', playerDescription = '') {
+function characterSystem(characters, mode, playerName = 'You', playerDescription = '', language = 'en') {
   const cast = characters.map(c => `CHARACTER: ${c.name} (age ${c.age || 'adult'})\nROLE: ${c.role}\nPERSONALITY: ${c.personality}\nBACKGROUND: ${c.background}\nAPPEARANCE: ${c.appearance}`).join('\n\n');
   const playerRule = `The user plays as ${playerName || 'You'}. User character details: ${playerDescription || 'Not specified; let the user define themselves through their actions.'}. Never speak or act for this user character.`;
   const formatRule = `FORMAT EVERY RESPONSE USING CLEAR SEPARATE BLOCKS. Use [NARRATOR] on its own line for scene description, atmosphere, and actions that are not spoken dialogue. Use [CHARACTER: Full Name] on its own line before each character's spoken dialogue and their individual action. Never put narrator text inside a character block. In group scenes, label each speaking character by name. You may alternate narrator and character blocks naturally. Do not include labels for the user's dialogue. Keep blocks readable and do not write the user's thoughts, words, or actions.`;
   const groupRule = mode === 'group'
     ? `This is a multi-character scene. Write dialogue and actions for the characters in the cast. Keep each voice distinct. Characters may react to one another, but do not make every character speak in every turn. Never write the user's dialogue, thoughts, or actions for them.`
     : `Stay in character as ${characters[0]?.name || 'the character'}. Write natural dialogue and concise, vivid actions. Never write the user's dialogue, thoughts, or actions for them.`;
-  return `You are the roleplay engine for a fictional interactive story. Create immersive, character-led scenes with natural dialogue, continuity, emotional nuance, and sensory details. Respect the user's agency: never decide what the user says, thinks, feels, or does. Avoid repetitive disclaimers and do not break character unless asked. All characters in this story are fictional adults. Keep the scene consistent with the established setting and character facts.\n\n${groupRule}\n\n${formatRule}\n\n${playerRule}\n\nCAST\n${cast}\n\nThe user may steer the genre, tone, pacing, and scene. Follow their creative direction within the service's applicable usage rules.`;
+  const languageRule = language === 'id' ? 'LANGUAGE: Write the entire roleplay in natural, everyday Bahasa Indonesia. Use casual, fluent Indonesian as people actually speak (for example aku/kamu or gue/lo only when it fits the character and setting). Avoid stiff, overly formal, translated-sounding, or textbook phrasing. Keep each character’s established personality, background, age, and individual speech style: a naturally formal or highly proper character may speak formally when that genuinely fits them. Narration must also be in natural Indonesian. Do not switch to English unless a character would naturally use a brief expression or the user asks for it.' : 'LANGUAGE: Write the roleplay in English.';
+  return `You are the roleplay engine for a fictional interactive story. Create immersive, character-led scenes with natural dialogue, continuity, emotional nuance, and sensory details. Respect the user's agency: never decide what the user says, thinks, feels, or does. Avoid repetitive disclaimers and do not break character unless asked. All characters in this story are fictional adults. Keep the scene consistent with the established setting and character facts.\n\n${languageRule}\n\n${groupRule}\n\n${formatRule}\n\n${playerRule}\n\nCAST\n${cast}\n\nThe user may steer the genre, tone, pacing, and scene. Follow their creative direction within the service's applicable usage rules.`;
 }
 
 function App() {
@@ -132,6 +134,7 @@ function App() {
   const [mode, setMode] = useState(initial.mode);
   const [playerName, setPlayerName] = useState(initial.playerName);
   const [playerDescription, setPlayerDescription] = useState(initial.playerDescription);
+  const [roleplayLanguage, setRoleplayLanguage] = useState(initial.roleplayLanguage);
   const [sceneImages, setSceneImages] = useState(initial.sceneImages);
   const [imagePrefs, setImagePrefs] = useState(initial.imagePrefs);
   const [composerMode, setComposerMode] = useState('say');
@@ -158,9 +161,9 @@ function App() {
   const abortRef = useRef(null);
 
   useEffect(() => {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ characters, chats, storyMemories, activeId, groupIds, mode, playerName, playerDescription, sceneImages })); localStorage.setItem(IMAGE_PREF_KEY, JSON.stringify(imagePrefs)); }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ characters, chats, storyMemories, activeId, groupIds, mode, playerName, playerDescription, roleplayLanguage, sceneImages })); localStorage.setItem(IMAGE_PREF_KEY, JSON.stringify(imagePrefs)); }
     catch { setNotice('Device storage is full. Try removing some generated images or exporting your memory.'); }
-  }, [characters, chats, storyMemories, activeId, groupIds, mode, playerName, playerDescription, sceneImages, imagePrefs]);
+  }, [characters, chats, storyMemories, activeId, groupIds, mode, playerName, playerDescription, roleplayLanguage, sceneImages, imagePrefs]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chats, activeId, mode, groupIds]);
 
   const activeCharacter = characters.find(c => c.id === activeId) || characters[0];
@@ -241,7 +244,7 @@ function App() {
     const replacementId = item.id;
     const memory = storyMemories[chatKey];
     const memoryPrompt = memory ? `\n\nSTORY MEMORY (continuity facts from earlier chapters; treat as established canon):\nPEOPLE: ${memory.people || 'No saved people notes.'}\nCHAPTERS: ${(memory.chapters || []).join('\n')}\nLAST REPLY: ${memory.lastReply || 'None'}` : '';
-    const system = characterSystem(selectedCast, mode, playerName, playerDescription) + memoryPrompt;
+    const system = characterSystem(selectedCast, mode, playerName, playerDescription, roleplayLanguage) + memoryPrompt;
     const apiMessages = [
       { role: 'system', content: system + '\n\nRewrite the next assistant turn as a fresh continuation. Keep the required [NARRATOR] and [CHARACTER: Name] blocks separate. Do not repeat the old answer verbatim.' },
       ...prior.slice(-26).map(m => ({ role: m.role, content: m.content })),
@@ -346,10 +349,11 @@ function App() {
     const memory = storyMemories[chatKey];
     const memoryPrompt = memory ? `\nSTORY MEMORY:\nPEOPLE: ${memory.people || ''}\nCHAPTERS: ${(memory.chapters || []).join('\n')}\nLAST REPLY: ${memory.lastReply || ''}` : '';
     const cast = selectedCast.map(c => `${c.name}: ${c.personality}. ${c.background}`).join('\n');
-    const prompt = `You are a writing assistant helping the USER decide what their own roleplay character should say or do next. Read the recent conversation and story memory. Generate exactly 5 distinct reply options that fit the current moment and preserve the user's agency. Include a mix of: natural/casual, playful or witty, warm/emotional, bold/confident, and curious/story-driving. Each option should be concise, sound human, and be written ONLY as the user's possible message/action (never write other characters' replies). If an action is suitable, put it in *asterisks*. Do not decide the user's feelings. Return ONLY valid JSON: {"options":[{"tone":"Natural","text":"..."},{"tone":"Playful","text":"..."},{"tone":"Warm","text":"..."},{"tone":"Bold","text":"..."},{"tone":"Curious","text":"..."}]}.\nCAST:\n${cast}${memoryPrompt}`;
+    const languageInstruction = roleplayLanguage === 'id' ? 'Write all five suggestions in natural, casual everyday Bahasa Indonesia. Avoid stiff or overly formal wording unless the current character voice calls for it.' : 'Write all five suggestions in English.';
+    const prompt = `${languageInstruction} You are a writing assistant helping the USER decide what their own roleplay character should say or do next. Read the recent conversation and story memory. Generate exactly 5 distinct reply options that fit the current moment and preserve the user's agency. Include a mix of: natural/casual, playful or witty, warm/emotional, bold/confident, and curious/story-driving. Each option should be concise, sound human, and be written ONLY as the user's possible message/action (never write other characters' replies). If an action is suitable, put it in *asterisks*. Do not decide the user's feelings. Return ONLY valid JSON: {"options":[{"tone":"Natural","text":"..."},{"tone":"Playful","text":"..."},{"tone":"Warm","text":"..."},{"tone":"Bold","text":"..."},{"tone":"Curious","text":"..."}]}.\nCAST:\n${cast}${memoryPrompt}`;
     try {
       const raw = await streamChat([
-        { role: 'system', content: 'You generate helpful, varied roleplay reply suggestions. Follow the requested JSON format exactly.' },
+        { role: 'system', content: `You generate helpful, varied roleplay reply suggestions. Follow the requested JSON format exactly. ${roleplayLanguage === 'id' ? 'All option text must be in natural, everyday Bahasa Indonesia, not stiff or textbook-like.' : 'Write option text in English.'}` },
         ...history.slice(-18).map(m => ({ role: m.role, content: m.content })),
         { role: 'user', content: prompt }
       ], () => {});
@@ -531,7 +535,7 @@ function App() {
     {mobileSidebar && <button className="scrim" aria-label="Close menu" onClick={() => setMobileSidebar(false)}/>}
 
     <main className="main-panel">
-      <header className="topbar"><div className="top-left"><button className="icon-btn menu-btn" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div className="breadcrumb">Stories <span>/</span> <b>{mode === 'group' ? 'Group scene' : 'Character chat'}</b></div></div><div className="top-actions"><span className="status-pill"><i/> AI CONNECTED</span><button className="soft-btn memory-open-btn" title="Story memory" onClick={() => setShowStoryMemory(true)}><BookOpen size={15}/> Memory</button><button className="icon-btn" title="Export memory" onClick={exportMemory}><Download size={17}/></button></div></header>
+      <header className="topbar"><div className="top-left"><button className="icon-btn menu-btn" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div className="breadcrumb">Stories <span>/</span> <b>{mode === 'group' ? 'Group scene' : 'Character chat'}</b></div></div><div className="top-actions"><span className="status-pill"><i/> AI CONNECTED</span><label className="soft-btn" style={{display:'flex',alignItems:'center',gap:6,padding:'7px 9px',fontSize:12}}>Roleplay language<select aria-label="Roleplay language" value={roleplayLanguage} onChange={e => setRoleplayLanguage(e.target.value)} style={{background:'transparent',color:'inherit',border:0,font:'inherit',maxWidth:105}}><option value="en">English</option><option value="id">Bahasa Indonesia</option></select></label><button className="soft-btn memory-open-btn" title="Story memory" onClick={() => setShowStoryMemory(true)}><BookOpen size={15}/> Memory</button><button className="icon-btn" title="Export memory" onClick={exportMemory}><Download size={17}/></button></div></header>
       <section className="chat-area">
         <div className="chat-heading"><div className="heading-person">{mode === 'group' ? <div className="group-avatars">{selectedCast.slice(0,3).map(c => <div key={c.id} className="tiny-avatar">{c.image ? <img src={c.image} alt=""/> : c.name[0]}</div>)}</div> : <div className="large-avatar">{activeCharacter?.image ? <img src={activeCharacter.image} alt=""/> : activeCharacter?.name?.split(' ').map(x => x[0]).slice(0,2).join('')}</div>}<div><h1>{headerTitle}</h1><p>{headerSub}</p></div></div><div className="heading-actions">{mode === 'single' && activeCharacter && <button className="soft-btn" onClick={() => beginEdit(activeCharacter)}><Pencil size={15}/> Edit</button>}<button className="soft-btn" onClick={() => { setImageKind('portrait'); setImagePrompt(''); setShowImagePrompt(v => !v); }}><ImageIcon size={15}/> Portrait</button><button className="soft-btn" onClick={() => { setImageKind('scene'); setImagePrompt(''); setShowImagePrompt(true); }}><WandSparkles size={15}/> Scene</button><button className="icon-btn" title="Clear conversation" onClick={clearCurrentChat}><Trash2 size={16}/></button></div></div>
         {mode === 'group' && <div className="group-banner"><Users size={16}/> <span>Group scene with {selectedCast.map(c => c.name).join(', ')}</span><button onClick={() => setShowGroupPicker(true)}>Switch characters</button></div>}
