@@ -259,13 +259,26 @@ function App() {
   function renderRoleplayBlocks(content) {
     const raw = String(content || '');
     const chunks = raw.split(/(?=\[(?:NARRATOR|CHARACTER:\s*[^\]]+)\])/i).filter(Boolean);
-    if (!chunks.some(part => /^\[(?:NARRATOR|CHARACTER:)/i.test(part.trim()))) return <>{raw}</>;
+    if (!chunks.some(part => /^\[(?:NARRATOR|CHARACTER:)/i.test(part.trim()))) {
+      const fallback = selectedCast[0];
+      return <div className="roleplay-block spoken-block">
+        <div className="speaker-avatar" aria-hidden="true">{fallback?.image ? <img src={fallback.image} alt="" /> : (fallback?.name?.trim()?.[0] || '✦')}</div>
+        <div className="spoken-copy"><div className="block-speaker">{fallback?.name || 'CHARACTER'}</div><div>{raw}</div></div>
+      </div>;
+    }
     return chunks.map((part, idx) => {
       const match = part.match(/^\[(NARRATOR|CHARACTER:\s*[^\]]+)\]\s*/i);
-      const label = match ? match[1].replace(/^CHARACTER:\s*/i, '') : 'Scene';
+      const label = match ? match[1].replace(/^CHARACTER:\s*/i, '').trim() : 'Scene';
       const body = match ? part.slice(match[0].length) : part;
-      const narrator = /^NARRATOR$/i.test(label);
-      return <div className={`roleplay-block ${narrator ? 'narrator-block' : 'spoken-block'}`} key={idx}><div className="block-speaker">{narrator ? 'SCENE / NARRATOR' : label.toUpperCase()}</div><div>{body}</div></div>;
+      if (/^NARRATOR$/i.test(label)) return <div className="roleplay-block narrator-block" key={idx}><div className="block-speaker">SCENE / NARRATOR</div><div>{body}</div></div>;
+      const normalized = label.toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+      const speaker = selectedCast.find(c => c.name?.toLocaleLowerCase().replace(/\s+/g, ' ').trim() === normalized)
+        || characters.find(c => c.name?.toLocaleLowerCase().replace(/\s+/g, ' ').trim() === normalized);
+      const initials = (speaker?.name || label).split(/\s+/).map(word => word[0]).join('').slice(0, 2).toUpperCase();
+      return <div className="roleplay-block spoken-block" key={idx}>
+        <div className="speaker-avatar" aria-hidden="true">{speaker?.image ? <img src={speaker.image} alt="" /> : initials || '✦'}</div>
+        <div className="spoken-copy"><div className="block-speaker">{label.toUpperCase()}</div><div>{body}</div></div>
+      </div>;
     });
   }
 
@@ -450,7 +463,7 @@ function App() {
         {imageKind === 'scene' && (sceneImages[chatKey] || []).length > 0 && <div className="scene-gallery">{(sceneImages[chatKey] || []).map((src, i) => <img key={`${src}-${i}`} src={src} alt={`Generated scene ${i + 1}`} onClick={() => window.open(src, '_blank')}/>)}</div>}
         <div className="messages-wrap">
           {activeMessages.length === 0 ? <div className="welcome-state"><div className="welcome-glow"><MessageCircle size={25}/></div><div className="eyebrow">A NEW STORY BEGINS</div><h2>{mode === 'group' ? 'Bring everyone into the scene.' : `Meet ${activeCharacter?.name || 'your next character'}.`}</h2><p>{mode === 'group' ? 'Set the scene, introduce a twist, or let the characters meet each other.' : (activeCharacter?.greeting || activeCharacter?.tagline || 'Start a conversation and see where the story takes you.')}</p><div className="prompt-suggestions"><button onClick={() => setMessage('Start with a natural first meeting. Set the scene and let me respond.')}>✦ Start a first meeting</button><button onClick={() => setMessage('Surprise me with an unexpected turn in the story.')}>↗ Surprise me</button><button onClick={() => setMessage('Let’s have a relaxed conversation and get to know each other.')}>♡ Get to know each other</button></div></div> : <div className="message-list">{activeMessages.map((m, i) => <div key={m.id || i} className={`message ${m.role === 'user' ? 'user-message' : 'assistant-message'}`}>
-            {m.role === 'assistant' && <div className="message-avatar">{mode === 'group' ? '✦' : (selectedCast[0]?.name?.[0] || '✦')}</div>}
+
             <div className="message-content"><div className="message-label">{m.role === 'user' ? 'YOU' : 'ROLEPLAY'}{m.edited && <span className="edited-tag"> EDITED</span>}{m.error && <span className="error-tag"> ERROR</span>}</div>
               {editingMessageId === m.id ? <div className="message-edit"><textarea value={messageDraft} onChange={e => setMessageDraft(e.target.value)} rows={5}/><div className="message-tools"><button className="soft-btn" onClick={() => { setEditingMessageId(null); setMessageDraft(''); }}>Cancel</button><button className="primary-btn" onClick={() => saveMessageEdit(m)}>Save edit</button><button className="primary-btn" onClick={() => { saveMessageEdit(m); setTimeout(() => regenerateMessage({ ...m, content: messageDraft.trim() }), 0); }}>Save & regenerate</button></div></div> : <><div className="message-text">{m.role === 'assistant' ? renderRoleplayBlocks(m.content) : m.content}{m.streaming && <span className="typing-cursor"/>}</div>{m.role === 'assistant' && !m.streaming && <div className="message-tools"><button onClick={() => beginMessageEdit(m)}><Pencil size={12}/> Edit</button><button onClick={() => regenerateMessage(m)} disabled={busy}><WandSparkles size={12}/> Regenerate</button></div>}</>}
             </div>
