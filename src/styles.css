@@ -309,3 +309,31 @@ html{height:100%;background:#111116}body{min-height:100%;min-height:100dvh;overs
   .roleplay-bubble { max-width: calc(100% - 40px); padding: 10px 11px; font-size: 13px; }
   .narrator-bubble { max-width: 96%; }
 }
+
+
+/* New story controls live below the composer; the composer itself is unchanged. */
+.story-controls { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 2px 2px; }
+.story-controls button { min-height:36px; border:1px solid #51443d; border-radius:9px; padding:8px 12px; background:#25201e; color:#e8d9ce; font-size:11px; }
+.story-controls button:disabled { opacity:.42; }
+.story-controls .continue-story-btn { color:#d9b59e; }
+.story-controls .jump-scene-btn strong { color:#f0d6c3; font-weight:650; }
+.story-controls button:not(:disabled):active { background:#3b2e28; border-color:#a17e6b; }
+.jump-modal { width:min(100%,560px); }
+.jump-location-label { display:flex; flex-direction:column; gap:7px; color:#cbbdb1; font-size:11px; margin:8px 0 18px; }
+.jump-location-label input { width:100%; min-width:0; background:#17161c; border:1px solid #5b4a40; border-radius:8px; color:#f2e8e0; padding:12px; font-size:14px; }
+.jump-cast-heading { color:#cbbdb1; font-size:11px; margin-bottom:8px; }
+.jump-cast-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; max-height:34vh; overflow:auto; padding:2px; }
+.jump-cast-option { display:flex; align-items:center; gap:9px; min-width:0; padding:9px; border:1px solid #403832; border-radius:9px; background:#211d1b; color:#eee2d9; cursor:pointer; }
+.jump-cast-option:has(input:checked) { border-color:#987762; background:#332822; }
+.jump-cast-option input { accent-color:#bd947b; width:16px; height:16px; flex:0 0 auto; }
+.jump-cast-option .avatar { width:32px; height:32px; flex:0 0 32px; overflow:hidden; border-radius:50%; display:grid; place-items:center; background:#514039; color:#f2d9c8; font-size:10px; }
+.jump-cast-option .avatar img { width:100%; height:100%; object-fit:cover; }
+.jump-cast-option span:last-child { display:flex; flex-direction:column; min-width:0; }
+.jump-cast-option strong { font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.jump-cast-option small { color:#9d9188; font-size:9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media(max-width:520px) {
+ .story-controls { justify-content:space-between; gap:6px; }
+ .story-controls button { flex:1 1 auto; padding:9px 8px; font-size:10px; }
+ .jump-cast-list { grid-template-columns:1fr; max-height:36vh; }
+ .jump-modal { padding:16px; }
+}
