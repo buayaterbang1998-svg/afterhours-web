@@ -158,6 +158,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [undoEntry, setUndoEntry] = useState(null);
   const [imagePrompt, setImagePrompt] = useState('');
   const [showImagePrompt, setShowImagePrompt] = useState(false);
   const [showGroupPicker, setShowGroupPicker] = useState(false);
@@ -182,6 +183,27 @@ function App() {
 
   function updateChat(key, updater) {
     setChats(prev => ({ ...prev, [key]: typeof updater === 'function' ? updater(prev[key] || []) : updater }));
+  }
+
+  function deleteMessage(item, index) {
+    if (item.streaming) return;
+    const deleted = { chatKey, item, index };
+    setChats(prev => ({ ...prev, [chatKey]: (prev[chatKey] || []).filter(message => message.id !== item.id) }));
+    setUndoEntry(deleted);
+    if (editingMessageId === item.id) { setEditingMessageId(null); setMessageDraft(''); }
+    setNotice('');
+  }
+
+  function undoDeleteMessage() {
+    if (!undoEntry) return;
+    const { chatKey: key, item, index } = undoEntry;
+    setChats(prev => {
+      const list = [...(prev[key] || [])];
+      if (list.some(message => message.id === item.id)) return prev;
+      list.splice(Math.min(index, list.length), 0, item);
+      return { ...prev, [key]: list };
+    });
+    setUndoEntry(null);
   }
 
   async function changeRoleplayLanguage(nextLanguage) {
@@ -733,11 +755,12 @@ function App() {
           {activeMessages.length === 0 ? <div className="welcome-state"><div className="welcome-glow"><MessageCircle size={25}/></div><div className="eyebrow">A NEW STORY BEGINS</div><h2>{mode === 'group' ? 'Bring everyone into the scene.' : `Meet ${activeCharacter?.name || 'your next character'}.`}</h2><p>{mode === 'group' ? 'Set the scene, introduce a twist, or let the characters meet each other.' : (activeCharacter?.greeting || activeCharacter?.tagline || 'Start a conversation and see where the story takes you.')}</p><div className="prompt-suggestions"><button onClick={() => setMessage('Start with a natural first meeting. Set the scene and let me respond.')}>✦ Start a first meeting</button><button onClick={() => setMessage('Surprise me with an unexpected turn in the story.')}>↗ Surprise me</button><button onClick={() => setMessage('Let’s have a relaxed conversation and get to know each other.')}>♡ Get to know each other</button></div></div> : <div className="message-list">{activeMessages.map((m, i) => <div key={m.id || i} className={`message ${m.role === 'user' ? 'user-message' : 'assistant-message'}`}>
 
             <div className="message-content"><div className="message-label">{m.role === 'user' ? 'YOU' : 'ROLEPLAY'}{m.edited && <span className="edited-tag"> EDITED</span>}{m.error && <span className="error-tag"> ERROR</span>}</div>
-              {editingMessageId === m.id ? <div className="message-edit"><textarea value={messageDraft} onChange={e => setMessageDraft(e.target.value)} rows={5}/><div className="message-tools"><button className="soft-btn" onClick={() => { setEditingMessageId(null); setMessageDraft(''); }}>Cancel</button><button className="primary-btn" onClick={() => saveMessageEdit(m)}>Save edit</button><button className="primary-btn" onClick={() => { saveMessageEdit(m); setTimeout(() => regenerateMessage({ ...m, content: messageDraft.trim() }), 0); }}>Save & regenerate</button></div></div> : <><div className="message-text">{m.role === 'assistant' ? renderRoleplayBlocks(m.content) : m.content}{m.streaming && <span className="typing-cursor"/>}</div>{m.role === 'assistant' && !m.streaming && <div className="message-tools"><button onClick={() => beginMessageEdit(m)}><Pencil size={12}/> Edit</button><button onClick={() => regenerateMessage(m)} disabled={busy}><WandSparkles size={12}/> Regenerate</button></div>}</>}
+              {editingMessageId === m.id ? <div className="message-edit"><textarea value={messageDraft} onChange={e => setMessageDraft(e.target.value)} rows={5}/><div className="message-tools"><button className="soft-btn" onClick={() => { setEditingMessageId(null); setMessageDraft(''); }}>Cancel</button><button className="primary-btn" onClick={() => saveMessageEdit(m)}>Save edit</button><button className="primary-btn" onClick={() => { saveMessageEdit(m); setTimeout(() => regenerateMessage({ ...m, content: messageDraft.trim() }), 0); }}>Save & regenerate</button></div></div> : <><div className="message-text">{m.role === 'assistant' ? renderRoleplayBlocks(m.content) : m.content}{m.streaming && <span className="typing-cursor"/>}</div>{!m.streaming && <div className="message-tools">{m.role === 'assistant' && <><button onClick={() => beginMessageEdit(m)}><Pencil size={12}/> Edit</button><button onClick={() => regenerateMessage(m)} disabled={busy}><WandSparkles size={12}/> Regenerate</button></>}<button className="delete-message-btn" onClick={() => deleteMessage(m, i)}><Trash2 size={12}/> Delete</button></div>}</>}
             </div>
           </div>)}<div ref={bottomRef}/></div>}
         </div>
         {notice && <div className="notice"><AlertCircle size={15}/><span>{notice}</span><button onClick={() => setNotice('')}><X size={14}/></button></div>}
+        {undoEntry && <div className="message-undo-bar"><span>Message deleted.</span><button type="button" onClick={undoDeleteMessage}>↶ Undo</button><button type="button" className="undo-dismiss" aria-label="Dismiss undo" onClick={() => setUndoEntry(null)}><X size={13}/></button></div>}
         <div className="composer-area"><form className="composer" onSubmit={sendMessage}><div className="composer-mode"><button type="button" className={composerMode === 'say' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('say')}>Say</button><button type="button" className={composerMode === 'do' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('do')}>Do</button><span>{composerMode === 'say' ? 'Write dialogue or speak to the scene' : 'Describe your character’s action'}</span></div><textarea ref={inputRef} value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(e); } }} placeholder={composerMode === 'do' ? 'Describe what your character does…' : (mode === 'group' ? 'Say something to the group…' : `Say something to ${activeCharacter?.name || 'your character'}…`)} rows={2}/>{replySuggestions.length > 0 && <div className="reply-suggestions"><div className="reply-suggestions-heading">Choose a reply · tap to use it</div>{replySuggestions.map((option, index) => <button type="button" className="reply-suggestion" key={index} onClick={() => { setMessage(option.text); setReplySuggestions([]); inputRef.current?.focus(); }}><span>{option.tone}</span><strong>{option.text}</strong></button>)}<button type="button" className="reply-suggestions-close" onClick={() => setReplySuggestions([])}>Dismiss suggestions</button></div>}<div className="composer-footer"><div className="composer-hint"> <span>↵</span> send <span className="hint-divider">·</span> shift + ↵ new line</div><div className="composer-buttons"><button type="button" className="soft-btn" onClick={generateReplySuggestions} disabled={busy || replyBusy || !(chats[chatKey] || []).length}><Sparkles size={14}/>{replyBusy ? 'Thinking…' : 'AI suggest replies'}</button>{busy && <button type="button" className="soft-btn stop-btn" onClick={() => abortRef.current?.abort()}>Stop</button>}<button type="submit" className="send-btn" disabled={!message.trim() || busy}><Send size={16}/><span>{busy ? 'Thinking' : 'Send'}</span></button></div></div></form><div className="footer-disclaimer">AI-generated roleplay · Character memory and chats are stored locally in this browser</div></div>
         <div className="story-controls"><button type="button" className="continue-story-btn" onClick={continueStory} disabled={busy || !activeMessages.length}>{busy ? 'Working…' : '↻ Continue story'}</button><button type="button" className="jump-scene-btn" onClick={() => { setJumpCastIds(selectedCast.map(c => c.id)); setJumpLocation(''); setShowJumpPicker(true); }} disabled={busy}>Jump into: <strong>Choose a place…</strong> →</button></div>
       </section>
