@@ -632,7 +632,84 @@ function App() {
         { role: 'user', content: directorInput }
       ], () => {}, undefined);
       let url = '';
-      if (imagePrefs.provider === 'nokeep') {
+      if (imagePrefs.provider === 'sogni') {
+        const worker = 'https://afterhours-image-api.buayaterbang1998.workers.dev';
+        const [width, height] = (imagePrefs.size || '1024x1024').split('x').map(Number);
+        setNotice('Submitting your image to Sogni…');
+        const submitResponse = await fetch(`${worker}/sogni/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: prompt.trim(), model: imagePrefs.model || 'krea-2-turbo', width: width || 1024, height: height || 1024 })
+        });
+        const submitData = await submitResponse.json().catch(() => ({}));
+        if (!submitResponse.ok) throw new Error(submitData.message || submitData.error || `Sogni could not accept the request (${submitResponse.status}).`);
+        const workflowId = submitData.workflowId || submitData.workflow_id || submitData.id || submitData.data?.workflow?.id || submitData.data?.workflow?.workflowId || submitData.workflow?.id || submitData.workflow?.workflowId;
+        if (!workflowId && (submitData.image || submitData.url || submitData.images?.length)) {
+          const direct = submitData.image || submitData.url || submitData.images?.[0];
+          url = typeof direct === 'string' ? direct : direct?.url;
+        } else if (workflowId) {
+          let workflow = submitData.data?.workflow || submitData.workflow || submitData;
+          let imageUrl = '';
+          for (let attempt = 0; attempt < 90; attempt += 1) {
+            const steps = workflow?.steps || workflow?.data?.workflow?.steps || [];
+            imageUrl = steps.flatMap(step => step.artifacts || []).map(item => item?.url || item?.downloadUrl).find(Boolean) || '';
+            if (imageUrl || ['completed', 'succeeded', 'failed', 'cancelled'].includes(String(workflow?.status || '').toLowerCase())) break;
+            setNotice(`Sogni image status: ${workflow?.status || 'processing'}…`);
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            const statusResponse = await fetch(`${worker}/sogni/jobs/${encodeURIComponent(workflowId)}`);
+            workflow = await statusResponse.json().catch(() => ({}));
+            if (!statusResponse.ok) throw new Error(workflow.message || workflow.error || `Sogni status check failed (${statusResponse.status}).`);
+            workflow = workflow.data?.workflow || workflow.workflow || workflow;
+          }
+          if (!imageUrl) throw new Error(workflow?.message || workflow?.error || 'Sogni finished without returning an image URL.');
+          url = imageUrl;
+        }
+        if (!url) throw new Error('Sogni returned no image URL. Check the Worker route mapping.');
+        if (!url.startsWith('data:image/')) {
+          setNotice('Sogni finished. Retrieving your image…');
+          const imageResponse = await fetch(`${worker}/sogni/image?url=${encodeURIComponent(url)}`);
+          if (!imageResponse.ok) {
+            const imageError = await imageResponse.json().catch(() => ({}));
+            throw new Error(imageError.error || `Could not retrieve Sogni image (${imageResponse.status}).`);
+          }
+          const imageBlob = await imageResponse.blob();
+          url = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Could not read the generated Sogni image.'));
+            reader.readAsDataURL(imageBlob);
+          });
+        }
+      } else if (imagePrefs.provider === 'venice') {
+        const worker = 'https://afterhours-image-api.buayaterbang1998.workers.dev';
+        const [width, height] = (imagePrefs.size || '1024x1024').split('x').map(Number);
+        setNotice('Sending your image to Venice…');
+        const response = await fetch(`${worker}/venice/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: prompt.trim(), model: imagePrefs.model || 'z-image-turbo', width: width || 1024, height: height || 1024 })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || data.error || `Venice image request failed (${response.status}).`);
+        const imageValue = data.image || data.url || data.images?.[0] || data.data?.[0]?.url || data.data?.[0]?.b64_json;
+        if (typeof imageValue === 'string' && imageValue.startsWith('data:image/')) url = imageValue;
+        else if (typeof imageValue === 'string' && imageValue.startsWith('http')) {
+          setNotice('Venice finished. Retrieving your image…');
+          const imageResponse = await fetch(`${worker}/venice/image?url=${encodeURIComponent(imageValue)}`);
+          if (!imageResponse.ok) {
+            const imageError = await imageResponse.json().catch(() => ({}));
+            throw new Error(imageError.error || `Could not retrieve Venice image (${imageResponse.status}).`);
+          }
+          const imageBlob = await imageResponse.blob();
+          url = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Could not read the generated Venice image.'));
+            reader.readAsDataURL(imageBlob);
+          });
+        } else if (typeof imageValue === 'string' && imageValue.length > 100) url = `data:image/png;base64,${imageValue}`;
+        else throw new Error('Venice returned no recognizable image. Check the Worker response mapping.');
+      } else if (imagePrefs.provider === 'nokeep') {
         if (!imagePrefs.key.trim()) throw new Error('Add your nokeep API key in image settings. The free test key only tests the connection; it does not generate real images.');
         setNotice('Visual director finished. Image model is rendering…');
         const response = await fetch('https://nokeep.ai/v1/images/generations', {
@@ -895,7 +972,7 @@ function App() {
         {mode === 'group' && <div className="group-banner"><Users size={16}/> <span>Group scene with {selectedCast.map(c => c.name).join(', ')}</span><button onClick={() => setShowGroupPicker(true)}>Switch characters</button></div>}
         <div className="player-bar"><span>YOU PLAY AS</span><strong>{playerName || 'You'}</strong><button onClick={() => setShowPlayerEditor(v => !v)}>{showPlayerEditor ? 'Close' : 'Change'}</button></div>
         {showPlayerEditor && <div className="player-editor"><label>Play as someone from your library<select defaultValue="" onChange={e => { const c = characters.find(item => item.id === e.target.value); if (c) { setPlayerName(c.name); setPlayerDescription([c.role, c.personality, c.background, c.appearance].filter(Boolean).join(". ")); } }}><option value="">Choose a character…</option>{characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Your character name<input value={playerName} onChange={e => setPlayerName(e.target.value)} placeholder="What should the characters call you?"/></label><label className="player-details">Your character details (optional)<textarea rows={2} value={playerDescription} onChange={e => setPlayerDescription(e.target.value)} placeholder="Your appearance, personality, role, background…"/></label><p>This is your role in the story. The AI will not write your dialogue or decide your actions.</p></div>}
-        {showImagePrompt && <div className="image-panel"><div className="image-panel-title"><WandSparkles size={17}/> Generate an image</div><div className="image-kind-switch"><button className={imageKind === 'portrait' ? 'kind-active' : ''} onClick={() => setImageKind('portrait')}>Character portrait</button><button className={imageKind === 'scene' ? 'kind-active' : ''} onClick={() => setImageKind('scene')}>Current scene</button></div><input value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder={imageKind === 'scene' ? 'Describe the moment, camera angle, mood, lighting…' : `Describe ${selectedCast[0]?.name || 'your character'} or use their appearance…`}/><div className="image-settings"><label>Image engine<select value={imagePrefs.provider} onChange={e => setImagePrefs(v => ({ ...v, provider: e.target.value }))}><option value="cloudflare">Cloudflare FLUX.1 Schnell · free daily allowance</option><option value="kyrune">Kyrune · FLUX-family / adult content (credits)</option><option value="aihorde">AI Horde · free community GPU (long queue)</option><option value="free">Free image service (best effort)</option><option value="nokeep">nokeep API (prepaid)</option></select></label><label>Style / model<select value={imagePrefs.model} onChange={e => setImagePrefs(v => ({ ...v, model: e.target.value }))}><option value="z-image-turbo">Z-Image Turbo · photoreal</option><option value="chroma">Chroma · detailed prompts</option><option value="wai-illustrious">WAI Illustrious · anime</option><option value="krea-2-turbo">Krea 2 Turbo · character consistency</option></select></label><label>Aspect ratio<select value={imagePrefs.size} onChange={e => setImagePrefs(v => ({ ...v, size: e.target.value }))}><option value="1024x1024">Square</option><option value="1024x1536">Portrait</option><option value="1536x1024">Landscape</option><option value="1280x720">Wide scene</option></select></label>{imagePrefs.provider === 'nokeep' && <label className="image-key-field">nokeep API key<input type="password" autoComplete="off" value={imagePrefs.key} onChange={e => setImagePrefs(v => ({ ...v, key: e.target.value }))} placeholder="Paste your prepaid API key"/></label>}</div><button className="primary-btn" disabled={imageBusy || !selectedCast.length} onClick={generateImage}>{imageBusy ? 'Creating image…' : <><Sparkles size={15}/> Generate {imageKind === 'scene' ? 'scene image' : 'portrait'}</>}</button><a className="nokeep-link" href="https://nokeep.ai/image" target="_blank" rel="noreferrer">Open nokeep’s own image studio ↗</a><p>{imagePrefs.provider === 'nokeep' ? 'Uses your nokeep API key. Image API is prepaid (from $5); model pricing varies. Key is stored only in this browser.' : imagePrefs.provider === 'aihorde' ? 'Free community GPU network. No key or payment required; anonymous requests have the lowest priority and may wait several minutes or fail when no compatible worker is online. Prompts and images are processed on volunteer machines.' : imagePrefs.provider === 'cloudflare' ? 'Cloudflare free daily allowance. Its image safety filter may reject some prompts.' : imagePrefs.provider === 'kyrune' ? 'Uses your private Kyrune account credits. Model selection is handled by Kyrune defaults; generation depends on available credits and account permissions.' : 'Free image service is best-effort and may be rate-limited or unavailable.'}</p></div>}
+        {showImagePrompt && <div className="image-panel"><div className="image-panel-title"><WandSparkles size={17}/> Generate an image</div><div className="image-kind-switch"><button className={imageKind === 'portrait' ? 'kind-active' : ''} onClick={() => setImageKind('portrait')}>Character portrait</button><button className={imageKind === 'scene' ? 'kind-active' : ''} onClick={() => setImageKind('scene')}>Current scene</button></div><input value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder={imageKind === 'scene' ? 'Describe the moment, camera angle, mood, lighting…' : `Describe ${selectedCast[0]?.name || 'your character'} or use their appearance…`}/><div className="image-settings"><label>Image engine<select value={imagePrefs.provider} onChange={e => setImagePrefs(v => ({ ...v, provider: e.target.value }))}><option value="cloudflare">Cloudflare FLUX.1 Schnell · free daily allowance</option><option value="sogni">Sogni · multi-model GPU network (account credits)</option><option value="venice">Venice · multi-model image API (paid usage)</option><option value="kyrune">Kyrune · FLUX-family / adult content (credits)</option><option value="aihorde">AI Horde · free community GPU (long queue)</option><option value="free">Free image service (best effort)</option><option value="nokeep">nokeep API (prepaid)</option></select></label><label>Style / model<select value={imagePrefs.model} onChange={e => setImagePrefs(v => ({ ...v, model: e.target.value }))}>{imagePrefs.provider === 'sogni' ? <><option value="krea-2-turbo">Krea 2 Turbo · photoreal</option><option value="chroma-v46-flash">Chroma v4.6 Flash</option><option value="z-turbo">Z-Turbo</option><option value="flux-3-klein">FLUX 3 Klein</option></> : imagePrefs.provider === 'venice' ? <><option value="z-image-turbo">Z-Image Turbo</option><option value="flux-dev">FLUX Dev</option><option value="hidream">HiDream</option></> : <><option value="z-image-turbo">Z-Image Turbo · photoreal</option><option value="chroma">Chroma · detailed prompts</option><option value="wai-illustrious">WAI Illustrious · anime</option><option value="krea-2-turbo">Krea 2 Turbo · character consistency</option></>}</select></label><label>Aspect ratio<select value={imagePrefs.size} onChange={e => setImagePrefs(v => ({ ...v, size: e.target.value }))}><option value="1024x1024">Square</option><option value="1024x1536">Portrait</option><option value="1536x1024">Landscape</option><option value="1280x720">Wide scene</option></select></label>{imagePrefs.provider === 'nokeep' && <label className="image-key-field">nokeep API key<input type="password" autoComplete="off" value={imagePrefs.key} onChange={e => setImagePrefs(v => ({ ...v, key: e.target.value }))} placeholder="Paste your prepaid API key"/></label>}</div><button className="primary-btn" disabled={imageBusy || !selectedCast.length} onClick={generateImage}>{imageBusy ? 'Creating image…' : <><Sparkles size={15}/> Generate {imageKind === 'scene' ? 'scene image' : 'portrait'}</>}</button><a className="nokeep-link" href="https://nokeep.ai/image" target="_blank" rel="noreferrer">Open nokeep’s own image studio ↗</a><p>{imagePrefs.provider === 'sogni' ? 'Uses your Sogni API key stored as SOGNI_API_KEY in the Cloudflare Worker. Free Spark and model eligibility vary; check the current balance before generating.' : imagePrefs.provider === 'venice' ? 'Uses your Venice API key stored as VENICE_API_KEY in the Cloudflare Worker. Usage is billed by model; safe mode and model availability are controlled by Venice.' : imagePrefs.provider === 'nokeep' ? 'Uses your nokeep API key. Image API is prepaid (from $5); model pricing varies. Key is stored only in this browser.' : imagePrefs.provider === 'aihorde' ? 'Free community GPU network. No key or payment required; anonymous requests have the lowest priority and may wait several minutes or fail when no compatible worker is online. Prompts and images are processed on volunteer machines.' : imagePrefs.provider === 'cloudflare' ? 'Cloudflare free daily allowance. Its image safety filter may reject some prompts.' : imagePrefs.provider === 'kyrune' ? 'Uses your private Kyrune account credits. Model selection is handled by Kyrune defaults; generation depends on available credits and account permissions.' : 'Free image service is best-effort and may be rate-limited or unavailable.'}</p></div>}
         {imageKind === 'scene' && (sceneImages[chatKey] || []).length > 0 && <div className="scene-gallery">{(sceneImages[chatKey] || []).map((src, i) => <img key={`${src}-${i}`} src={src} alt={`Generated scene ${i + 1}`} onClick={() => window.open(src, '_blank')}/>)}</div>}
         <div className="messages-wrap">
           {activeMessages.length === 0 ? <div className="welcome-state"><div className="welcome-glow"><MessageCircle size={25}/></div><div className="eyebrow">A NEW STORY BEGINS</div><h2>{mode === 'group' ? 'Bring everyone into the scene.' : `Meet ${activeCharacter?.name || 'your next character'}.`}</h2><p>{mode === 'group' ? 'Set the scene, introduce a twist, or let the characters meet each other.' : (activeCharacter?.greeting || activeCharacter?.tagline || 'Start a conversation and see where the story takes you.')}</p><div className="prompt-suggestions"><button onClick={() => setMessage('Start with a natural first meeting. Set the scene and let me respond.')}>✦ Start a first meeting</button><button onClick={() => setMessage('Surprise me with an unexpected turn in the story.')}>↗ Surprise me</button><button onClick={() => setMessage('Let’s have a relaxed conversation and get to know each other.')}>♡ Get to know each other</button></div></div> : <div className="message-list">{activeMessages.map((m, i) => <div key={m.id || i} className={`message ${m.role === 'user' ? 'user-message' : 'assistant-message'}`}>
