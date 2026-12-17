@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'afterhours-browser-site.zip'
+      - 'src/**'
       - '.github/workflows/deploy-pages.yml'
 
 permissions:
@@ -32,6 +33,8 @@ jobs:
         run: |
           unzip -o afterhours-browser-site.zip -d site
           test -f site/package.json
+          mkdir -p site/src
+          cp src/App.jsx src/main.jsx src/styles.css site/src/
       - name: Build website
         working-directory: site
         run: |
