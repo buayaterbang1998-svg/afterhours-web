@@ -347,27 +347,37 @@ function App() {
   async function generateImage() {
     const target = selectedCast[0] || activeCharacter;
     if (!target) return;
-    const sceneContext = (activeMessages || []).slice(-8).map(m => `${m.role === 'user' ? playerName : 'Scene'}: ${m.content}`).join('\n').slice(-2800);
-    const castDescription = selectedCast.map(c => `${c.name}: ${c.appearance || c.role}`).join('; ');
-    const defaultPrompt = imageKind === 'scene'
-      ? `Cinematic photorealistic film still. Depict this exact roleplay moment: ${sceneContext || 'A dramatic moment about to unfold'}. Characters and consistent appearances: ${castDescription}. Natural body language, expressive faces, coherent composition, detailed environment, realistic lighting, no text, no watermark.`
-      : `Photorealistic cinematic character portrait of ${target.name}. ${target.appearance || target.role}. Consistent facial features, natural skin texture, detailed eyes, flattering soft cinematic light, no text, no watermark.`;
-    const prompt = (imagePrompt.trim() || defaultPrompt).trim();
-    setImageBusy(true); setNotice('');
+    const recentMessages = (activeMessages || []).slice(-12);
+    const sceneContext = recentMessages.map(m => `${m.role === 'user' ? playerName : 'ROLEPLAY'}: ${m.content}`).join('\n').slice(-5200);
+    const castDescription = selectedCast.map(c =>
+      `Name: ${c.name}\nRole: ${c.role}\nAppearance (keep exact): ${c.appearance || 'Use the established character portrait'}\nPersonality: ${c.personality || ''}`
+    ).join('\n\n');
+    const directorSystem = `You are Afterhours' visual continuity director. Turn the roleplay context into ONE excellent image-generation prompt for the selected image model. Return only the final prompt, no commentary or headings. Preserve the exact identity, age (all characters are adults), face, hair, skin tone, body type, clothing and distinguishing features of every listed character. Do not add extra people, change outfits without story evidence, contradict the setting, or invent events. Describe a coherent composition, natural anatomy and hands, believable expressions, cinematic camera/lens, physically plausible lighting, detailed environment, realistic textures and clear subject placement. Avoid text, captions, logos, watermarks, collage layouts and duplicate people. If the user supplied an image direction, treat it as the desired framing/mood while keeping story continuity. Make the prompt detailed but stay within the selected model's prompt limit.`;
+    const userDirection = imagePrompt.trim() || 'Use the most visually compelling moment from the recent roleplay.';
+    const directorInput = imageKind === 'scene'
+      ? `IMAGE TYPE: cinematic story scene\nCAST (identity reference):\n${castDescription}\nRECENT ROLEPLAY (source of truth):\n${sceneContext || 'A dramatic moment about to unfold.'}\nUSER IMAGE DIRECTION: ${userDirection}\nCreate a single coherent scene that depicts the latest moment accurately.`
+      : `IMAGE TYPE: character portrait\nSUBJECT (identity reference):\n${castDescription || `${target.name}: ${target.appearance || target.role}`}\nRECENT ROLEPLAY CONTEXT:\n${sceneContext}\nUSER IMAGE DIRECTION: ${userDirection}\nCreate a portrait of ${target.name}; do not turn it into a group scene.`;
+    setImageBusy(true); setNotice('Visual director is preparing the scene…');
     try {
+      // The chat model acts as a prompt director first; the image model then renders its prompt.
+      const prompt = await streamChat([
+        { role: 'system', content: directorSystem },
+        { role: 'user', content: directorInput }
+      ], () => {}, undefined);
       let url = '';
       if (imagePrefs.provider === 'nokeep') {
-        if (!imagePrefs.key.trim()) throw new Error('Add your nokeep API key in the image settings first. The nokeep image API is prepaid; its free test key does not generate real pictures.');
+        if (!imagePrefs.key.trim()) throw new Error('Add your nokeep API key in image settings. The free test key only tests the connection; it does not generate real images.');
+        setNotice('Visual director finished. Image model is rendering…');
         const response = await fetch('https://nokeep.ai/v1/images/generations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${imagePrefs.key.trim()}` },
-          body: JSON.stringify({ model: imagePrefs.model || 'z-image-turbo', prompt, size: imagePrefs.size || '1024x1024', response_format: 'b64_json' })
+          body: JSON.stringify({ model: imagePrefs.model || 'krea-2-turbo', prompt: prompt.trim(), size: imagePrefs.size || '1024x1024', response_format: 'b64_json', n: 1 })
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data?.error?.message || `nokeep image request failed (${response.status}).`);
         const imageData = data?.data?.[0]?.b64_json;
         const remoteUrl = data?.data?.[0]?.url;
-        if (imageData) url = `data:image/png;base64,${imageData}`;
+        if (imageData) url = `data:image/webp;base64,${imageData}`;
         else if (remoteUrl) url = remoteUrl;
         else throw new Error('The image API returned no image.');
       } else {
@@ -377,8 +387,9 @@ function App() {
         if (remaining > 0) throw new Error(`Free image endpoint cooldown: try again in ${Math.ceil(remaining / 1000)} seconds.`);
         const [width, height] = (imagePrefs.size || '768x768').split('x').map(Number);
         const params = new URLSearchParams({ width: String(width || 768), height: String(height || 768), nologo: 'true', seed: String(Math.floor(Math.random() * 1_000_000)) });
-        url = `${IMAGE_BASE}${encodeURIComponent(prompt)}?${params.toString()}`;
+        url = `${IMAGE_BASE}${encodeURIComponent(prompt.trim())}?${params.toString()}`;
         localStorage.setItem(IMAGE_LAST_KEY, String(now));
+        setNotice('Visual director finished. Free image service is rendering…');
         await new Promise((resolve, reject) => {
           const probe = new Image();
           probe.onload = resolve;
@@ -386,7 +397,6 @@ function App() {
           probe.src = url;
         });
       }
-      // Compress generated images before saving them locally to keep browser storage manageable.
       if (url.startsWith('data:image/')) {
         url = await new Promise((resolve, reject) => {
           const img = new Image();
@@ -404,7 +414,7 @@ function App() {
       }
       if (imageKind === 'scene') setSceneImages(prev => ({ ...prev, [chatKey]: [url, ...(prev[chatKey] || [])].slice(0, 4) }));
       else setCharacters(prev => prev.map(c => c.id === target.id ? { ...c, image: url } : c));
-      setNotice('Image created. It has been saved in this browser.');
+      setNotice('Image created using the roleplay context and visual director. Saved in this browser.');
     } catch (error) {
       setNotice(error.message || `Image generation failed: ${error}`);
     } finally { setImageBusy(false); }
