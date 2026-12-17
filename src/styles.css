@@ -399,3 +399,5 @@ html{height:100%;background:#111116}body{min-height:100%;min-height:100dvh;overs
 .memory-pinned-note{color:#d4ad80;font-size:11px;margin-top:12px}
 .memory-knowledge{padding:10px 0;border-bottom:1px solid #443830}
 .memory-knowledge strong{color:#e4c1a9;font-size:12px}.memory-knowledge p{margin:5px 0 0;color:#cbbdb1;font-size:12px;line-height:1.6}
+
+.memory-add-fact{display:flex;gap:8px;margin:12px 0}.memory-add-fact input{flex:1;min-width:0;padding:10px;border:1px solid #625044;border-radius:8px;background:#17161c;color:#f2e8e0;font:inherit;font-size:12px}.memory-add-fact button{border:1px solid #8d725d;border-radius:8px;padding:8px 12px;background:#3b3029;color:#f5d5a5;font-size:11px}.memory-add-fact button:disabled{opacity:.45}
