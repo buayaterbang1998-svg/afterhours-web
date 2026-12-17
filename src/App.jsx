@@ -1,0 +1,472 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Search, Send, Image as ImageIcon, Users, MessageCircle, Settings2, Trash2, Sparkles, ChevronDown, Menu, X, WandSparkles, Download, UserRound, Clock3, PanelLeftClose, Heart, Pencil, Check, AlertCircle, BookOpen } from 'lucide-react';
+
+const API_BASE = 'https://api.apisfreellm.com/v1'; // Change this one constant if the chat API base URL changes.
+const CHAT_MODEL = 'free-ai';
+const IMAGE_BASE = 'https://image.pollinations.ai/prompt/'; // Classic keyless Pollinations image endpoint.
+const STORE_KEY = 'afterhours-roleplay-v1';
+const IMAGE_LAST_KEY = 'afterhours-image-last-request';
+const IMAGE_COOLDOWN_MS = 45_000;
+const IMAGE_PREF_KEY = 'afterhours-image-preferences';
+
+const starterCharacters = [
+  { id: 'maya', name: 'Maya Chen', role: 'Night-shift photographer', age: '26', tagline: 'Observant, quietly funny, hard to surprise', personality: 'Perceptive, dry-witted, independent, emotionally guarded but kind. Notices small details and asks thoughtful questions.', background: 'A freelance street photographer who works late and knows the city after dark. She is saving for a solo exhibition.', appearance: 'Realistic portrait of a 26-year-old East Asian woman with a short dark bob, warm brown eyes, subtle freckles, charcoal coat, cinematic city lights.', greeting: 'The café is almost empty. Maya lowers her camera and gives you a curious half-smile. “You look like someone who has a story. Am I wrong?”', image: '', tags: ['Modern', 'Slow burn'] },
+  { id: 'alex', name: 'Alex Rivera', role: 'Independent mechanic', age: '29', tagline: 'Easygoing, loyal, a little mischievous', personality: 'Warm, confident, practical, playful without being pushy. Speaks naturally and uses gentle teasing.', background: 'Runs a small neighborhood garage and restores old motorcycles on weekends. Values honesty and showing up for people.', appearance: 'Photorealistic portrait of a 29-year-old Latino man with wavy dark hair, light stubble, expressive hazel eyes, worn denim jacket, warm workshop lighting.', greeting: 'Alex wipes his hands on a shop rag and leans against the workbench. “Hey, you made it. Coffee first, or do you want to see what I’ve been fixing?”', image: '', tags: ['Modern', 'Friendly'] },
+  { id: 'seren', name: 'Dr. Seren Vale', role: 'Researcher at a remote observatory', age: '31', tagline: 'Brilliant, composed, secretly adventurous', personality: 'Analytical, articulate, curious, subtly humorous. Loves big questions but is never condescending.', background: 'A planetary scientist stationed at a remote mountain observatory. She spends long nights studying unusual signals from deep space.', appearance: 'Photorealistic portrait of a 31-year-old woman with auburn hair tied loosely back, grey-green eyes, a dark wool sweater, observatory dome and stars behind her.', greeting: 'Seren glances away from the telescope monitor. “Perfect timing. I was about to convince myself that the universe has a sense of humor.”', image: '', tags: ['Sci-fi', 'Mystery'] },
+  { id: 'noah', name: 'Noah Blackwood', role: 'Owner of a quiet bookshop', age: '28', tagline: 'Thoughtful, gentle, unexpectedly bold', personality: 'Patient, introspective, quietly confident, attentive. Has a soft spot for old books and unexpected conversations.', background: 'Inherited a narrow bookshop in the old quarter. Hosts a tiny after-hours reading club and collects handwritten letters.', appearance: 'Photorealistic portrait of a 28-year-old man with chestnut hair, blue eyes, faint smile, cream shirt and dark cardigan, warm bookshop shelves in the background.', greeting: 'Noah looks up from a handwritten note tucked inside an old novel. “I was hoping someone would come by before closing. This might interest you.”', image: '', tags: ['Cozy', 'Mystery'] }
+];
+
+const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const safeParse = (raw, fallback) => { try { return raw ? JSON.parse(raw) : fallback; } catch { return fallback; } };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function loadState() {
+  const saved = safeParse(localStorage.getItem(STORE_KEY), {});
+  return {
+    characters: Array.isArray(saved.characters) && saved.characters.length ? saved.characters : starterCharacters,
+    chats: saved.chats && typeof saved.chats === 'object' ? saved.chats : {},
+    storyMemories: saved.storyMemories && typeof saved.storyMemories === 'object' ? saved.storyMemories : {},
+    activeId: saved.activeId || 'maya',
+    groupIds: Array.isArray(saved.groupIds) ? saved.groupIds : ['maya', 'alex'],
+    mode: saved.mode === 'group' ? 'group' : 'single',
+    playerName: saved.playerName || 'You',
+    playerDescription: saved.playerDescription || '',
+    sceneImages: saved.sceneImages && typeof saved.sceneImages === 'object' ? saved.sceneImages : {},
+    imagePrefs: safeParse(localStorage.getItem(IMAGE_PREF_KEY), { provider: 'free', model: 'z-image-turbo', size: '1024x1024', key: '' })
+  };
+}
+
+let lastChatRequestAt = 0;
+async function waitForRateLimit() {
+  const wait = Math.max(0, 1000 - (Date.now() - lastChatRequestAt));
+  if (wait) await sleep(wait);
+  lastChatRequestAt = Date.now();
+}
+
+function retryDelay(response, attempt) {
+  const header = Number(response?.headers?.get('Retry-After'));
+  if (Number.isFinite(header) && header > 0 && header <= 5) return Math.max(2000, header * 1000);
+  return Math.min(5000, 2000 * (2 ** attempt));
+}
+
+async function streamChat(messages, onToken, signal) {
+  let attempt = 0;
+  while (true) {
+    await waitForRateLimit();
+    let response;
+    try {
+      response = await fetch(`${API_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({ model: CHAT_MODEL, messages, stream: true, max_tokens: 1800, temperature: 0.9, top_p: 0.95 })
+      });
+    } catch (error) {
+      throw new Error(error.name === 'AbortError' ? 'Request cancelled.' : `Network error: ${error.message}`);
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      const message = errorData?.error?.message || `Request failed (${response.status}).`;
+      const retryAfterHeader = response.headers.get('Retry-After');
+      const retryAfterSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+      const short429 = response.status === 429 && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 && retryAfterSeconds <= 5;
+      if ((response.status === 503 || short429) && attempt < 3) {
+        await sleep(retryDelay(response, attempt));
+        attempt += 1;
+        continue;
+      }
+      throw new Error(message);
+    }
+    if (!response.body) throw new Error('This browser did not provide a readable response stream.');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const data = JSON.parse(payload);
+          if (data.error?.message) throw new Error(data.error.message);
+          const token = data.choices?.[0]?.delta?.content;
+          if (typeof token === 'string' && token) { fullText += token; onToken(token); }
+        } catch (error) {
+          if (error instanceof SyntaxError) continue;
+          throw error;
+        }
+      }
+    }
+    if (!fullText.trim()) throw new Error('The API returned an empty answer. Try again.');
+    return fullText;
+  }
+}
+
+function characterSystem(characters, mode, playerName = 'You', playerDescription = '') {
+  const cast = characters.map(c => `CHARACTER: ${c.name} (age ${c.age || 'adult'})\nROLE: ${c.role}\nPERSONALITY: ${c.personality}\nBACKGROUND: ${c.background}\nAPPEARANCE: ${c.appearance}`).join('\n\n');
+  const playerRule = `The user plays as ${playerName || 'You'}. User character details: ${playerDescription || 'Not specified; let the user define themselves through their actions.'}. Never speak or act for this user character.`;
+  const formatRule = `FORMAT EVERY RESPONSE USING CLEAR SEPARATE BLOCKS. Use [NARRATOR] on its own line for scene description, atmosphere, and actions that are not spoken dialogue. Use [CHARACTER: Full Name] on its own line before each character's spoken dialogue and their individual action. Never put narrator text inside a character block. In group scenes, label each speaking character by name. You may alternate narrator and character blocks naturally. Do not include labels for the user's dialogue. Keep blocks readable and do not write the user's thoughts, words, or actions.`;
+  const groupRule = mode === 'group'
+    ? `This is a multi-character scene. Write dialogue and actions for the characters in the cast. Keep each voice distinct. Characters may react to one another, but do not make every character speak in every turn. Never write the user's dialogue, thoughts, or actions for them.`
+    : `Stay in character as ${characters[0]?.name || 'the character'}. Write natural dialogue and concise, vivid actions. Never write the user's dialogue, thoughts, or actions for them.`;
+  return `You are the roleplay engine for a fictional interactive story. Create immersive, character-led scenes with natural dialogue, continuity, emotional nuance, and sensory details. Respect the user's agency: never decide what the user says, thinks, feels, or does. Avoid repetitive disclaimers and do not break character unless asked. All characters in this story are fictional adults. Keep the scene consistent with the established setting and character facts.\n\n${groupRule}\n\n${formatRule}\n\n${playerRule}\n\nCAST\n${cast}\n\nThe user may steer the genre, tone, pacing, and scene. Follow their creative direction within the service's applicable usage rules.`;
+}
+
+function App() {
+  const initial = useMemo(loadState, []);
+  const [characters, setCharacters] = useState(initial.characters);
+  const [chats, setChats] = useState(initial.chats);
+  const [storyMemories, setStoryMemories] = useState(initial.storyMemories);
+  const [showStoryMemory, setShowStoryMemory] = useState(false);
+  const [memoryTab, setMemoryTab] = useState('people');
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [activeId, setActiveId] = useState(initial.activeId);
+  const [groupIds, setGroupIds] = useState(initial.groupIds);
+  const [mode, setMode] = useState(initial.mode);
+  const [playerName, setPlayerName] = useState(initial.playerName);
+  const [playerDescription, setPlayerDescription] = useState(initial.playerDescription);
+  const [sceneImages, setSceneImages] = useState(initial.sceneImages);
+  const [imagePrefs, setImagePrefs] = useState(initial.imagePrefs);
+  const [composerMode, setComposerMode] = useState('say');
+  const [showPlayerEditor, setShowPlayerEditor] = useState(false);
+  const [imageKind, setImageKind] = useState('portrait');
+  const [message, setMessage] = useState('');
+  const [search, setSearch] = useState('');
+  const [mobileSidebar, setMobileSidebar] = useState(false);
+  const [showCreator, setShowCreator] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editingMessageId, setEditingMessageId] = useState(null);
+  const [messageDraft, setMessageDraft] = useState('');
+  const [draft, setDraft] = useState({ name: '', role: '', age: '25', tagline: '', personality: '', background: '', appearance: '', greeting: '', image: '' });
+  const [busy, setBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [imagePrompt, setImagePrompt] = useState('');
+  const [showImagePrompt, setShowImagePrompt] = useState(false);
+  const [showGroupPicker, setShowGroupPicker] = useState(false);
+  const bottomRef = useRef(null);
+  const inputRef = useRef(null);
+  const abortRef = useRef(null);
+
+  useEffect(() => {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ characters, chats, storyMemories, activeId, groupIds, mode, playerName, playerDescription, sceneImages })); localStorage.setItem(IMAGE_PREF_KEY, JSON.stringify(imagePrefs)); }
+    catch { setNotice('Device storage is full. Try removing some generated images or exporting your memory.'); }
+  }, [characters, chats, storyMemories, activeId, groupIds, mode, playerName, playerDescription, sceneImages, imagePrefs]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chats, activeId, mode, groupIds]);
+
+  const activeCharacter = characters.find(c => c.id === activeId) || characters[0];
+  const selectedCast = mode === 'group' ? groupIds.map(id => characters.find(c => c.id === id)).filter(Boolean) : [activeCharacter].filter(Boolean);
+  const chatKey = mode === 'group' ? `group:${[...groupIds].sort().join(',')}` : activeId;
+  const activeMessages = chats[chatKey] || [];
+  const filteredCharacters = characters.filter(c => `${c.name} ${c.role} ${(c.tags || []).join(' ')}`.toLowerCase().includes(search.toLowerCase()));
+
+  function updateChat(key, updater) {
+    setChats(prev => ({ ...prev, [key]: typeof updater === 'function' ? updater(prev[key] || []) : updater }));
+  }
+  function selectCharacter(id) {
+    setActiveId(id); setMode('single'); setMobileSidebar(false); setNotice('');
+  }
+  function beginCreate() {
+    setEditingId(null); setDraft({ name: '', role: '', age: '25', tagline: '', personality: '', background: '', appearance: '', greeting: '', image: '' }); setShowCreator(true);
+  }
+  function beginEdit(character) {
+    setEditingId(character.id); setDraft({ image: '', ...character }); setShowCreator(true);
+  }
+  function saveCharacter(e) {
+    e.preventDefault();
+    if (!draft.name.trim() || !draft.personality.trim()) return;
+    if (editingId) setCharacters(prev => prev.map(c => c.id === editingId ? { ...c, ...draft } : c));
+    else {
+      const next = { ...draft, id: uid(), tags: ['Custom'] };
+      setCharacters(prev => [next, ...prev]); setActiveId(next.id); setMode('single');
+      updateChat(next.id, [{ id: uid(), role: 'assistant', content: draft.greeting?.trim() || `*${draft.name} gives you a welcoming look.* “Hi. I don't think we've met yet.”`, createdAt: Date.now() }]);
+    }
+    setShowCreator(false);
+  }
+  function handleProfileUpload(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setNotice('Choose an image file for the character portrait.'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const source = new Image();
+      source.onload = () => {
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 640 / Math.max(source.width, source.height));
+        canvas.width = Math.max(1, Math.round(source.width * scale));
+        canvas.height = Math.max(1, Math.round(source.height * scale));
+        canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+        setDraft(prev => ({ ...prev, image: canvas.toDataURL('image/jpeg', 0.78) }));
+      };
+      source.onerror = () => setNotice('Could not read that image. Try another photo.');
+      source.src = reader.result;
+    };
+    reader.onerror = () => setNotice('Could not open that image file.');
+    reader.readAsDataURL(file);
+  }
+
+  function deleteCharacter(id) {
+    if (characters.length <= 1) { setNotice('Keep at least one character in your library.'); return; }
+    const next = characters.filter(c => c.id !== id);
+    setCharacters(next);
+    if (activeId === id) setActiveId(next[0].id);
+    setGroupIds(prev => prev.filter(x => x !== id));
+    setChats(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
+  }
+
+  function beginMessageEdit(item) {
+    setEditingMessageId(item.id); setMessageDraft(item.content || '');
+  }
+  function saveMessageEdit(item) {
+    const updated = messageDraft.trim();
+    if (!updated) return;
+    updateChat(chatKey, list => list.map(m => m.id === item.id ? { ...m, content: updated, edited: true } : m));
+    setEditingMessageId(null); setMessageDraft('');
+  }
+  async function regenerateMessage(item) {
+    if (busy) return;
+    const list = [...(chats[chatKey] || [])];
+    const index = list.findIndex(m => m.id === item.id);
+    if (index < 0) return;
+    const promptText = list[index].content;
+    const prior = list.slice(0, index);
+    const replacementId = item.id;
+    const memory = storyMemories[chatKey];
+    const memoryPrompt = memory ? `\n\nSTORY MEMORY (continuity facts from earlier chapters; treat as established canon):\nPEOPLE: ${memory.people || 'No saved people notes.'}\nCHAPTERS: ${(memory.chapters || []).join('\n')}\nLAST REPLY: ${memory.lastReply || 'None'}` : '';
+    const system = characterSystem(selectedCast, mode, playerName, playerDescription) + memoryPrompt;
+    const apiMessages = [
+      { role: 'system', content: system + '\n\nRewrite the next assistant turn as a fresh continuation. Keep the required [NARRATOR] and [CHARACTER: Name] blocks separate. Do not repeat the old answer verbatim.' },
+      ...prior.slice(-26).map(m => ({ role: m.role, content: m.content })),
+      ...(item.role === 'assistant' ? [{ role: 'user', content: `Please regenerate the assistant turn. Use this edited version as direction/context, not as text to copy:\n${promptText}` }] : [])
+    ];
+    setBusy(true); setNotice('');
+    updateChat(chatKey, current => current.slice(0, index + 1).map(m => m.id === replacementId ? { ...m, content: '', streaming: true, error: false } : m));
+    const controller = new AbortController(); abortRef.current = controller;
+    try {
+      await streamChat(apiMessages, token => updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: m.content + token } : m)), controller.signal);
+      updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, edited: false } : m));
+    } catch (error) {
+      updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, error: true, content: m.content || `Could not regenerate: ${error.message}` } : m));
+      setNotice(error.message);
+    } finally { abortRef.current = null; setBusy(false); }
+  }
+  function renderRoleplayBlocks(content) {
+    const raw = String(content || '');
+    const chunks = raw.split(/(?=\[(?:NARRATOR|CHARACTER:\s*[^\]]+)\])/i).filter(Boolean);
+    if (!chunks.some(part => /^\[(?:NARRATOR|CHARACTER:)/i.test(part.trim()))) return <>{raw}</>;
+    return chunks.map((part, idx) => {
+      const match = part.match(/^\[(NARRATOR|CHARACTER:\s*[^\]]+)\]\s*/i);
+      const label = match ? match[1].replace(/^CHARACTER:\s*/i, '') : 'Scene';
+      const body = match ? part.slice(match[0].length) : part;
+      const narrator = /^NARRATOR$/i.test(label);
+      return <div className={`roleplay-block ${narrator ? 'narrator-block' : 'spoken-block'}`} key={idx}><div className="block-speaker">{narrator ? 'SCENE / NARRATOR' : label.toUpperCase()}</div><div>{body}</div></div>;
+    });
+  }
+
+  function currentMemory() { return storyMemories[chatKey] || { people: '', chapters: [], lastReply: '' }; }
+
+  async function refreshStoryMemory(key, history, cast) {
+    if (!history || history.length < 4) return;
+    setMemoryBusy(true);
+    try {
+      const old = storyMemories[key] || { people: '', chapters: [], lastReply: '' };
+      const transcript = history.slice(-18).map(m => `${m.role === 'user' ? playerName : 'STORY'}: ${m.content}`).join('\n').slice(-9000);
+      const response = await fetch(`${API_BASE}/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: CHAT_MODEL, stream: false, temperature: 0.3, max_tokens: 900, messages: [
+          { role: 'system', content: 'You maintain continuity notes for a fictional roleplay. Return ONLY valid JSON with keys people (string), chapters (array of short strings), lastReply (string). Preserve important facts, relationships, promises, conflicts, locations, objects, and unresolved plot threads. Never invent events. Merge old memory with new transcript, keep chapters concise and chronological, maximum 9 chapters. This memory will be given to the roleplay AI so characters remember earlier events.' },
+          { role: 'user', content: `CAST: ${cast.map(c => c.name).join(', ')}\nOLD MEMORY: ${JSON.stringify(old)}\nNEWEST STORY: ${transcript}\nUpdate the memory.` }
+        ] })
+      });
+      if (!response.ok) throw new Error(`Memory update failed (${response.status})`);
+      const data = await response.json();
+      const raw = data.choices?.[0]?.message?.content || '';
+      const clean = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+      const parsed = JSON.parse(clean);
+      setStoryMemories(prev => ({ ...prev, [key]: { people: String(parsed.people || old.people || ''), chapters: Array.isArray(parsed.chapters) ? parsed.chapters.slice(-9) : old.chapters, lastReply: String(parsed.lastReply || old.lastReply || ''), updatedAt: Date.now() } }));
+    } catch (error) { console.warn('Story memory could not be refreshed:', error); }
+    finally { setMemoryBusy(false); }
+  }
+
+  async function sendMessage(e) {
+    e?.preventDefault();
+    const rawText = message.trim();
+    if (!rawText || busy || !selectedCast.length) return;
+    const text = composerMode === 'do' ? `[My character's action: ${rawText}] Continue the scene by reacting to this action. Do not decide any additional actions or dialogue for my character.` : rawText;
+    setMessage(''); setNotice(''); setBusy(true);
+    const key = chatKey;
+    const userMessage = { id: uid(), role: 'user', content: text, createdAt: Date.now() };
+    const assistantId = uid();
+    const prior = chats[key] || [];
+    const nextHistory = [...prior, userMessage];
+    updateChat(key, [...nextHistory, { id: assistantId, role: 'assistant', content: '', createdAt: Date.now(), streaming: true }]);
+    const memory = storyMemories[key];
+    const memoryPrompt = memory ? `\n\nSTORY MEMORY (continuity facts from earlier chapters; treat as established canon):\nPEOPLE: ${memory.people || 'No saved people notes.'}\nCHAPTERS: ${(memory.chapters || []).join('\n')}\nLAST REPLY: ${memory.lastReply || 'None'}` : '';
+    const system = characterSystem(selectedCast, mode, playerName, playerDescription) + memoryPrompt;
+    const apiMessages = [
+      { role: 'system', content: system },
+      ...nextHistory.slice(-28).map(m => ({ role: m.role, content: m.content }))
+    ];
+    const controller = new AbortController(); abortRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 120_000);
+    let generatedReply = '';
+    try {
+      await streamChat(apiMessages, token => {
+        generatedReply += token;
+        updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m));
+      }, controller.signal);
+      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, streaming: false } : m));
+      refreshStoryMemory(key, [...nextHistory, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
+    } catch (error) {
+      updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || `I couldn't get a reply: ${error.message}`, error: true, streaming: false } : m));
+      setNotice(error.message);
+    } finally {
+      clearTimeout(timeout); abortRef.current = null; setBusy(false); inputRef.current?.focus();
+    }
+  }
+
+  async function generateImage() {
+    const target = selectedCast[0] || activeCharacter;
+    if (!target) return;
+    const sceneContext = (activeMessages || []).slice(-8).map(m => `${m.role === 'user' ? playerName : 'Scene'}: ${m.content}`).join('\n').slice(-2800);
+    const castDescription = selectedCast.map(c => `${c.name}: ${c.appearance || c.role}`).join('; ');
+    const defaultPrompt = imageKind === 'scene'
+      ? `Cinematic photorealistic film still. Depict this exact roleplay moment: ${sceneContext || 'A dramatic moment about to unfold'}. Characters and consistent appearances: ${castDescription}. Natural body language, expressive faces, coherent composition, detailed environment, realistic lighting, no text, no watermark.`
+      : `Photorealistic cinematic character portrait of ${target.name}. ${target.appearance || target.role}. Consistent facial features, natural skin texture, detailed eyes, flattering soft cinematic light, no text, no watermark.`;
+    const prompt = (imagePrompt.trim() || defaultPrompt).trim();
+    setImageBusy(true); setNotice('');
+    try {
+      let url = '';
+      if (imagePrefs.provider === 'nokeep') {
+        if (!imagePrefs.key.trim()) throw new Error('Add your nokeep API key in the image settings first. The nokeep image API is prepaid; its free test key does not generate real pictures.');
+        const response = await fetch('https://nokeep.ai/v1/images/generations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${imagePrefs.key.trim()}` },
+          body: JSON.stringify({ model: imagePrefs.model || 'z-image-turbo', prompt, size: imagePrefs.size || '1024x1024', response_format: 'b64_json' })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data?.error?.message || `nokeep image request failed (${response.status}).`);
+        const imageData = data?.data?.[0]?.b64_json;
+        const remoteUrl = data?.data?.[0]?.url;
+        if (imageData) url = `data:image/png;base64,${imageData}`;
+        else if (remoteUrl) url = remoteUrl;
+        else throw new Error('The image API returned no image.');
+      } else {
+        const now = Date.now();
+        const last = Number(localStorage.getItem(IMAGE_LAST_KEY) || 0);
+        const remaining = IMAGE_COOLDOWN_MS - (now - last);
+        if (remaining > 0) throw new Error(`Free image endpoint cooldown: try again in ${Math.ceil(remaining / 1000)} seconds.`);
+        const [width, height] = (imagePrefs.size || '768x768').split('x').map(Number);
+        const params = new URLSearchParams({ width: String(width || 768), height: String(height || 768), nologo: 'true', seed: String(Math.floor(Math.random() * 1_000_000)) });
+        url = `${IMAGE_BASE}${encodeURIComponent(prompt)}?${params.toString()}`;
+        localStorage.setItem(IMAGE_LAST_KEY, String(now));
+        await new Promise((resolve, reject) => {
+          const probe = new Image();
+          probe.onload = resolve;
+          probe.onerror = () => reject(new Error('The free image service did not return a usable picture. It may be throttled or unavailable.'));
+          probe.src = url;
+        });
+      }
+      // Compress generated images before saving them locally to keep browser storage manageable.
+      if (url.startsWith('data:image/')) {
+        url = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const scale = Math.min(1, 900 / Math.max(img.width, img.height));
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/webp', 0.82));
+          };
+          img.onerror = () => reject(new Error('Could not process the generated image.'));
+          img.src = url;
+        });
+      }
+      if (imageKind === 'scene') setSceneImages(prev => ({ ...prev, [chatKey]: [url, ...(prev[chatKey] || [])].slice(0, 4) }));
+      else setCharacters(prev => prev.map(c => c.id === target.id ? { ...c, image: url } : c));
+      setNotice('Image created. It has been saved in this browser.');
+    } catch (error) {
+      setNotice(error.message || `Image generation failed: ${error}`);
+    } finally { setImageBusy(false); }
+  }
+
+  function clearCurrentChat() {
+    if (!window.confirm('Clear this conversation? This cannot be undone.')) return;
+    setChats(prev => ({ ...prev, [chatKey]: [] }));
+  }
+  function exportMemory() {
+    const data = { characters, chats, storyMemories, exportedAt: new Date().toISOString() };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'afterhours-memory.json'; a.click(); URL.revokeObjectURL(url);
+  }
+  function toggleGroup(id) {
+    setGroupIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  }
+  function startGroup() {
+    if (groupIds.length < 2) { setNotice('Choose at least two characters for a group scene.'); return; }
+    setMode('group'); setShowGroupPicker(false); setMobileSidebar(false);
+  }
+
+  const headerTitle = mode === 'group' ? selectedCast.map(c => c.name).join(' · ') : activeCharacter?.name || 'Choose a character';
+  const headerSub = mode === 'group' ? `${selectedCast.length} characters in this scene` : activeCharacter?.role;
+
+  return <div className="app-shell">
+    <aside className={`sidebar ${mobileSidebar ? 'sidebar-open' : ''}`}>
+      <div className="brand-row"><div className="brand-mark"><Sparkles size={18}/></div><div><div className="brand-name">afterhours</div><div className="brand-caption">YOUR ROLEPLAY WORLD</div></div><button className="icon-btn mobile-close" onClick={() => setMobileSidebar(false)}><X size={18}/></button></div>
+      <button className="new-story" onClick={beginCreate}><Plus size={17}/> Create character</button>
+      <div className="side-section"><div className="section-heading">YOUR CHARACTERS <span>{characters.length}</span></div>
+        <div className="search-wrap"><Search size={15}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Find a character" /></div>
+        <div className="character-list">
+          {filteredCharacters.map(c => <button key={c.id} className={`character-row ${mode === 'single' && activeId === c.id ? 'selected' : ''}`} onClick={() => selectCharacter(c.id)}>
+            <div className="avatar">{c.image ? <img src={c.image} alt=""/> : <span>{c.name.split(' ').map(x => x[0]).slice(0,2).join('')}</span>}<i/></div>
+            <div className="character-meta"><strong>{c.name}</strong><small>{c.role}</small></div><span className="row-chevron">›</span>
+          </button>)}
+          {!filteredCharacters.length && <div className="empty-small">No characters found.</div>}
+        </div>
+      </div>
+      <div className="side-section scene-section"><div className="section-heading">PLAY MODES</div>
+        <button className={`nav-row ${mode === 'group' ? 'nav-selected' : ''}`} onClick={() => setShowGroupPicker(true)}><Users size={17}/><span>Group roleplay</span><span className="nav-count">{groupIds.length}</span></button>
+        <button className="nav-row" onClick={exportMemory}><Clock3 size={17}/><span>Export memory</span></button>
+      </div>
+      <div className="sidebar-bottom"><div className="profile-mini"><div className="profile-orb">Y</div><div><strong>Your world</strong><small>Saved on this device</small></div><button className="icon-btn" title="Export character and chat memory" onClick={exportMemory}><Settings2 size={17}/></button></div><div className="local-note">Private local history · No account required</div></div>
+    </aside>
+    {mobileSidebar && <button className="scrim" aria-label="Close menu" onClick={() => setMobileSidebar(false)}/>}
+
+    <main className="main-panel">
+      <header className="topbar"><div className="top-left"><button className="icon-btn menu-btn" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div className="breadcrumb">Stories <span>/</span> <b>{mode === 'group' ? 'Group scene' : 'Character chat'}</b></div></div><div className="top-actions"><span className="status-pill"><i/> AI CONNECTED</span><button className="soft-btn memory-open-btn" title="Story memory" onClick={() => setShowStoryMemory(true)}><BookOpen size={15}/> Memory</button><button className="icon-btn" title="Export memory" onClick={exportMemory}><Download size={17}/></button></div></header>
+      <section className="chat-area">
+        <div className="chat-heading"><div className="heading-person">{mode === 'group' ? <div className="group-avatars">{selectedCast.slice(0,3).map(c => <div key={c.id} className="tiny-avatar">{c.image ? <img src={c.image} alt=""/> : c.name[0]}</div>)}</div> : <div className="large-avatar">{activeCharacter?.image ? <img src={activeCharacter.image} alt=""/> : activeCharacter?.name?.split(' ').map(x => x[0]).slice(0,2).join('')}</div>}<div><h1>{headerTitle}</h1><p>{headerSub}</p></div></div><div className="heading-actions">{mode === 'single' && activeCharacter && <button className="soft-btn" onClick={() => beginEdit(activeCharacter)}><Pencil size={15}/> Edit</button>}<button className="soft-btn" onClick={() => { setImageKind('portrait'); setImagePrompt(''); setShowImagePrompt(v => !v); }}><ImageIcon size={15}/> Portrait</button><button className="soft-btn" onClick={() => { setImageKind('scene'); setImagePrompt(''); setShowImagePrompt(true); }}><WandSparkles size={15}/> Scene</button><button className="icon-btn" title="Clear conversation" onClick={clearCurrentChat}><Trash2 size={16}/></button></div></div>
+        {mode === 'group' && <div className="group-banner"><Users size={16}/> <span>Group scene with {selectedCast.map(c => c.name).join(', ')}</span><button onClick={() => setShowGroupPicker(true)}>Switch characters</button></div>}
+        <div className="player-bar"><span>YOU PLAY AS</span><strong>{playerName || 'You'}</strong><button onClick={() => setShowPlayerEditor(v => !v)}>{showPlayerEditor ? 'Close' : 'Change'}</button></div>
+        {showPlayerEditor && <div className="player-editor"><label>Play as someone from your library<select defaultValue="" onChange={e => { const c = characters.find(item => item.id === e.target.value); if (c) { setPlayerName(c.name); setPlayerDescription([c.role, c.personality, c.background, c.appearance].filter(Boolean).join(". ")); } }}><option value="">Choose a character…</option>{characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Your character name<input value={playerName} onChange={e => setPlayerName(e.target.value)} placeholder="What should the characters call you?"/></label><label className="player-details">Your character details (optional)<textarea rows={2} value={playerDescription} onChange={e => setPlayerDescription(e.target.value)} placeholder="Your appearance, personality, role, background…"/></label><p>This is your role in the story. The AI will not write your dialogue or decide your actions.</p></div>}
+        {showImagePrompt && <div className="image-panel"><div className="image-panel-title"><WandSparkles size={17}/> Generate an image</div><div className="image-kind-switch"><button className={imageKind === 'portrait' ? 'kind-active' : ''} onClick={() => setImageKind('portrait')}>Character portrait</button><button className={imageKind === 'scene' ? 'kind-active' : ''} onClick={() => setImageKind('scene')}>Current scene</button></div><input value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder={imageKind === 'scene' ? 'Describe the moment, camera angle, mood, lighting…' : `Describe ${selectedCast[0]?.name || 'your character'} or use their appearance…`}/><div className="image-settings"><label>Image engine<select value={imagePrefs.provider} onChange={e => setImagePrefs(v => ({ ...v, provider: e.target.value }))}><option value="free">Free image service (best effort)</option><option value="nokeep">nokeep API (prepaid)</option></select></label><label>Style / model<select value={imagePrefs.model} onChange={e => setImagePrefs(v => ({ ...v, model: e.target.value }))}><option value="z-image-turbo">Z-Image Turbo · photoreal</option><option value="chroma">Chroma · detailed prompts</option><option value="wai-illustrious">WAI Illustrious · anime</option><option value="krea-2-turbo">Krea 2 Turbo · character consistency</option></select></label><label>Aspect ratio<select value={imagePrefs.size} onChange={e => setImagePrefs(v => ({ ...v, size: e.target.value }))}><option value="1024x1024">Square</option><option value="1024x1536">Portrait</option><option value="1536x1024">Landscape</option><option value="1280x720">Wide scene</option></select></label>{imagePrefs.provider === 'nokeep' && <label className="image-key-field">nokeep API key<input type="password" autoComplete="off" value={imagePrefs.key} onChange={e => setImagePrefs(v => ({ ...v, key: e.target.value }))} placeholder="Paste your prepaid API key"/></label>}</div><button className="primary-btn" disabled={imageBusy || !selectedCast.length} onClick={generateImage}>{imageBusy ? 'Creating image…' : <><Sparkles size={15}/> Generate {imageKind === 'scene' ? 'scene image' : 'portrait'}</>}</button><a className="nokeep-link" href="https://nokeep.ai/image" target="_blank" rel="noreferrer">Open nokeep’s own image studio ↗</a><p>{imagePrefs.provider === 'nokeep' ? 'Uses your nokeep API key. Image API is prepaid (from $5); model pricing varies. Key is stored only in this browser.' : 'Free image service is best-effort and may be rate-limited or unavailable. For nokeep’s advertised free daily image allowance, open its own image studio.'}</p></div>}
+        {imageKind === 'scene' && (sceneImages[chatKey] || []).length > 0 && <div className="scene-gallery">{(sceneImages[chatKey] || []).map((src, i) => <img key={`${src}-${i}`} src={src} alt={`Generated scene ${i + 1}`} onClick={() => window.open(src, '_blank')}/>)}</div>}
+        <div className="messages-wrap">
+          {activeMessages.length === 0 ? <div className="welcome-state"><div className="welcome-glow"><MessageCircle size={25}/></div><div className="eyebrow">A NEW STORY BEGINS</div><h2>{mode === 'group' ? 'Bring everyone into the scene.' : `Meet ${activeCharacter?.name || 'your next character'}.`}</h2><p>{mode === 'group' ? 'Set the scene, introduce a twist, or let the characters meet each other.' : (activeCharacter?.greeting || activeCharacter?.tagline || 'Start a conversation and see where the story takes you.')}</p><div className="prompt-suggestions"><button onClick={() => setMessage('Start with a natural first meeting. Set the scene and let me respond.')}>✦ Start a first meeting</button><button onClick={() => setMessage('Surprise me with an unexpected turn in the story.')}>↗ Surprise me</button><button onClick={() => setMessage('Let’s have a relaxed conversation and get to know each other.')}>♡ Get to know each other</button></div></div> : <div className="message-list">{activeMessages.map((m, i) => <div key={m.id || i} className={`message ${m.role === 'user' ? 'user-message' : 'assistant-message'}`}>
+            {m.role === 'assistant' && <div className="message-avatar">{mode === 'group' ? '✦' : (selectedCast[0]?.name?.[0] || '✦')}</div>}
+            <div className="message-content"><div className="message-label">{m.role === 'user' ? 'YOU' : 'ROLEPLAY'}{m.edited && <span className="edited-tag"> EDITED</span>}{m.error && <span className="error-tag"> ERROR</span>}</div>
+              {editingMessageId === m.id ? <div className="message-edit"><textarea value={messageDraft} onChange={e => setMessageDraft(e.target.value)} rows={5}/><div className="message-tools"><button className="soft-btn" onClick={() => { setEditingMessageId(null); setMessageDraft(''); }}>Cancel</button><button className="primary-btn" onClick={() => saveMessageEdit(m)}>Save edit</button><button className="primary-btn" onClick={() => { saveMessageEdit(m); setTimeout(() => regenerateMessage({ ...m, content: messageDraft.trim() }), 0); }}>Save & regenerate</button></div></div> : <><div className="message-text">{m.role === 'assistant' ? renderRoleplayBlocks(m.content) : m.content}{m.streaming && <span className="typing-cursor"/>}</div>{m.role === 'assistant' && !m.streaming && <div className="message-tools"><button onClick={() => beginMessageEdit(m)}><Pencil size={12}/> Edit</button><button onClick={() => regenerateMessage(m)} disabled={busy}><WandSparkles size={12}/> Regenerate</button></div>}</>}
+            </div>
+          </div>)}<div ref={bottomRef}/></div>}
+        </div>
+        {notice && <div className="notice"><AlertCircle size={15}/><span>{notice}</span><button onClick={() => setNotice('')}><X size={14}/></button></div>}
+        <div className="composer-area"><form className="composer" onSubmit={sendMessage}><div className="composer-mode"><button type="button" className={composerMode === 'say' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('say')}>Say</button><button type="button" className={composerMode === 'do' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('do')}>Do</button><span>{composerMode === 'say' ? 'Write dialogue or speak to the scene' : 'Describe your character’s action'}</span></div><textarea ref={inputRef} value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(e); } }} placeholder={composerMode === 'do' ? 'Describe what your character does…' : (mode === 'group' ? 'Say something to the group…' : `Say something to ${activeCharacter?.name || 'your character'}…`)} rows={2}/><div className="composer-footer"><div className="composer-hint"> <span>↵</span> send <span className="hint-divider">·</span> shift + ↵ new line</div><div className="composer-buttons">{busy && <button type="button" className="soft-btn stop-btn" onClick={() => abortRef.current?.abort()}>Stop</button>}<button type="submit" className="send-btn" disabled={!message.trim() || busy}><Send size={16}/><span>{busy ? 'Thinking' : 'Send'}</span></button></div></div></form><div className="footer-disclaimer">AI-generated roleplay · Character memory and chats are stored locally in this browser</div></div>
+      </section>
+    </main>
+
+    {showStoryMemory && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowStoryMemory(false); }}><div className="modal story-memory-modal"><div className="modal-header"><div><div className="eyebrow">CONTINUITY NOTES</div><h2>What this story remembers</h2><p>{(storyMemories[chatKey]?.chapters || []).length} chapters · {(storyMemories[chatKey]?.people || '').trim() ? 'People and relationships saved' : 'Building story memory'} · kept on this device</p></div><button className="icon-btn" onClick={() => setShowStoryMemory(false)}><X size={18}/></button></div><div className="memory-tabs"><button className={memoryTab === 'people' ? 'active' : ''} onClick={() => setMemoryTab('people')}>People</button><button className={memoryTab === 'chapters' ? 'active' : ''} onClick={() => setMemoryTab('chapters')}>Chapters</button><button className={memoryTab === 'last' ? 'active' : ''} onClick={() => setMemoryTab('last')}>Last reply</button></div><div className="memory-content">{memoryTab === 'people' ? <p>{currentMemory().people || 'As your story develops, important people, relationships, roles, and facts will be collected here.'}</p> : memoryTab === 'chapters' ? ((currentMemory().chapters || []).length ? <ol>{currentMemory().chapters.map((chapter, i) => <li key={i}>{chapter}</li>)}</ol> : <p>Chapter summaries will appear here as the conversation grows.</p>) : <p>{currentMemory().lastReply || 'The latest important events will be saved here.'}</p>}</div><div className="memory-footer"><span>{memoryBusy ? 'Updating story memory…' : 'Memory is included in future AI replies.'}</span><button className="soft-btn" onClick={exportMemory}><Download size={14}/> Export</button></div></div></div>}
+
+    {showCreator && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowCreator(false); }}><form className="modal creator-modal" onSubmit={saveCharacter}><div className="modal-header"><div><div className="eyebrow">CHARACTER WORKSHOP</div><h2>{editingId ? 'Edit character' : 'Create a character'}</h2></div><button type="button" className="icon-btn" onClick={() => setShowCreator(false)}><X size={18}/></button></div><div className="profile-upload full-field"><div className="profile-preview">{draft.image ? <img src={draft.image} alt="Character portrait preview"/> : <UserRound size={25}/>}</div><div><strong>Character profile picture</strong><p>Attach a photo from your phone or choose a generated portrait.</p><label className="upload-btn">Choose image<input type="file" accept="image/*" onChange={e => handleProfileUpload(e.target.files?.[0])}/></label>{draft.image && <button type="button" className="remove-image" onClick={() => setDraft(prev => ({ ...prev, image: '' }))}>Remove picture</button>}</div></div><div className="form-grid"><label>Name<input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Evelyn Hart"/></label><label>Role<input value={draft.role} onChange={e => setDraft({ ...draft, role: e.target.value })} placeholder="e.g. Architect"/></label><label>Age <input value={draft.age} onChange={e => setDraft({ ...draft, age: e.target.value })} placeholder="25"/></label><label>Tagline<input value={draft.tagline} onChange={e => setDraft({ ...draft, tagline: e.target.value })} placeholder="A few words about them"/></label><label className="full-field">Personality<textarea required rows={3} value={draft.personality} onChange={e => setDraft({ ...draft, personality: e.target.value })} placeholder="Traits, mannerisms, speech style, likes and dislikes…"/></label><label className="full-field">Backstory<textarea rows={3} value={draft.background} onChange={e => setDraft({ ...draft, background: e.target.value })} placeholder="Where they come from and what matters to them…"/></label><label className="full-field">Appearance / image prompt<textarea rows={2} value={draft.appearance} onChange={e => setDraft({ ...draft, appearance: e.target.value })} placeholder="Realistic visual description for portrait generation…"/></label><label className="full-field">Opening greeting<textarea rows={2} value={draft.greeting} onChange={e => setDraft({ ...draft, greeting: e.target.value })} placeholder="What they say when the story begins…"/></label></div><div className="modal-actions">{editingId && <button type="button" className="danger-text" onClick={() => { deleteCharacter(editingId); setShowCreator(false); }}><Trash2 size={15}/> Delete</button>}<button type="button" className="soft-btn" onClick={() => setShowCreator(false)}>Cancel</button><button type="submit" className="primary-btn"><Check size={16}/>{editingId ? 'Save changes' : 'Create character'}</button></div></form></div>}
+
+    {showGroupPicker && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowGroupPicker(false); }}><div className="modal group-modal"><div className="modal-header"><div><div className="eyebrow">MULTI-CHARACTER STORY</div><h2>Choose your cast</h2><p>Select as many characters as you want for one shared scene.</p></div><button className="icon-btn" onClick={() => setShowGroupPicker(false)}><X size={18}/></button></div><div className="picker-list">{characters.map(c => <button key={c.id} className={`picker-row ${groupIds.includes(c.id) ? 'picker-selected' : ''}`} onClick={() => toggleGroup(c.id)}><div className="avatar">{c.image ? <img src={c.image} alt=""/> : c.name.split(' ').map(x => x[0]).slice(0,2).join('')}</div><div className="character-meta"><strong>{c.name}</strong><small>{c.role}</small></div><span className="check-circle">{groupIds.includes(c.id) ? <Check size={14}/> : ''}</span></button>)}</div><div className="modal-actions"><span className="selection-count">{groupIds.length} selected</span><button className="primary-btn" onClick={startGroup} disabled={groupIds.length < 2}>Start group scene <Users size={15}/></button></div></div></div>}
+  </div>;
+}
+
+export default App;
