@@ -178,7 +178,7 @@ function App() {
   useEffect(() => {
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ characters, chats, storyMemories, activeId, groupIds, activeStoryKey, mode, playerName, playerDescription, roleplayLanguage, sceneImages })); localStorage.setItem(IMAGE_PREF_KEY, JSON.stringify(imagePrefs)); }
     catch { setNotice('Device storage is full. Try removing some generated images or exporting your memory.'); }
-  }, [characters, chats, storyMemories, activeId, groupIds, mode, playerName, playerDescription, roleplayLanguage, sceneImages, imagePrefs]);
+  }, [characters, chats, storyMemories, activeId, groupIds, activeStoryKey, mode, playerName, playerDescription, roleplayLanguage, sceneImages, imagePrefs]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chats, activeId, mode, groupIds]);
 
   const activeCharacter = characters.find(c => c.id === activeId) || characters[0];
