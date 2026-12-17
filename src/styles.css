@@ -353,3 +353,49 @@ html{height:100%;background:#111116}body{min-height:100%;min-height:100dvh;overs
 .message-tools .delete-message-btn{display:inline-flex!important;align-items:center!important;justify-content:center!important;visibility:visible!important;opacity:1!important;position:static!important;pointer-events:auto!important;min-height:30px!important;padding:7px 10px!important;color:#f0b5aa!important;background:#35201e!important;border:1px solid #9a554b!important;border-radius:8px!important;font-size:11px!important;line-height:1.2!important;z-index:1!important}
 .message-tools .delete-message-btn svg{display:block!important;flex:0 0 auto!important}
 .message-tools .delete-message-btn:active{background:#542a25!important;border-color:#e18a7e!important}
+
+/* Mobile finishing pass: cleaner hierarchy and tap targets; keep existing bubbles and composer design. */
+@media(max-width:800px){
+.topbar{gap:8px;padding:8px 12px;min-width:0}.top-left,.top-actions{min-width:0}
+.top-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.breadcrumb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.status-pill{font-size:9px;padding:5px 7px}.top-actions .soft-btn{min-height:34px}
+.chat-heading{gap:10px;align-items:flex-start;flex-wrap:wrap;padding-left:14px;padding-right:14px}
+.heading-person{flex:1 1 190px;min-width:0}.heading-person h1{overflow-wrap:anywhere;line-height:1.25}
+.heading-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-start;max-width:100%}
+.heading-actions button{min-height:36px;padding:8px 10px}
+.group-banner{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 12px 10px;padding:10px 11px;line-height:1.5}
+.group-banner span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}.group-banner button{min-height:34px;padding:7px 10px;white-space:normal}
+.player-bar,.image-panel,.player-editor,.notice,.message-undo-bar{margin-left:12px;margin-right:12px}
+.story-controls{padding-left:12px;padding-right:12px}
+.modal-backdrop{align-items:flex-end;padding:10px}.modal{max-height:min(88dvh,760px);overflow-y:auto;overscroll-behavior:contain;border-radius:18px 18px 12px 12px}
+.modal-header{gap:10px}.modal-header>div{min-width:0}.modal-header h2{overflow-wrap:anywhere;line-height:1.2}
+.modal-actions{flex-wrap:wrap;gap:8px}.modal-actions>button{min-height:40px}
+}
+@media(max-width:520px){
+.topbar{align-items:center;justify-content:space-between;padding:7px 10px}.top-left{flex:1 1 90px}
+.top-actions{flex:0 1 auto;gap:5px}.top-actions .status-pill{display:none}
+.top-actions>label.soft-btn{padding:6px 7px!important;font-size:10px!important}
+.top-actions>label.soft-btn select{max-width:82px!important;font-size:10px!important}
+.top-actions .memory-open-btn{padding:7px 8px;font-size:10px}.top-actions>.icon-btn{width:34px;height:34px}
+.chat-heading{padding:12px 12px 10px}.heading-person{flex-basis:100%}.heading-person h1{font-size:17px}.heading-person p{font-size:11px}
+.heading-actions{width:100%}.heading-actions .soft-btn{font-size:10px}
+.messages-wrap{padding-left:10px!important;padding-right:10px!important}.welcome-state{padding-left:8px;padding-right:8px}
+.prompt-suggestions{gap:7px}.prompt-suggestions button{max-width:100%;white-space:normal}
+.composer-area{padding-left:10px;padding-right:10px}.composer-footer{gap:8px;flex-wrap:wrap}
+.composer-buttons{flex-wrap:wrap;justify-content:flex-end;gap:6px}.composer-buttons button{min-height:38px}
+.footer-disclaimer{padding-left:8px;padding-right:8px;line-height:1.5}
+.story-controls{padding-left:10px;padding-right:10px}.story-controls button{min-height:40px}
+.memory-tabs{overflow-x:auto;justify-content:flex-start}.memory-tabs button{flex:0 0 auto;white-space:nowrap}
+.memory-content{overflow-wrap:anywhere}.memory-fact{align-items:flex-start;flex-wrap:wrap}
+.memory-fact>span{flex:1 1 100%}.memory-fact button{min-height:34px}.memory-edit-area{width:100%;min-height:180px}
+}
+.memory-edit-area{box-sizing:border-box;width:100%;resize:vertical;padding:12px;border:1px solid #625044;border-radius:10px;background:#17161c;color:#f2e8e0;font:inherit;line-height:1.6}
+.memory-edit-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.memory-fact-list{display:flex;flex-direction:column;gap:9px}
+.memory-fact{display:flex;align-items:center;gap:8px;padding:10px;border:1px solid #4b3d35;border-radius:10px;background:#211d1b;color:#e9ded5;font-size:12px;line-height:1.55}
+.memory-fact>span{flex:1 1 240px;min-width:0}
+.memory-fact button{border:1px solid #625044;border-radius:7px;background:#302722;color:#e8c7ad;padding:6px 8px;font-size:10px}
+.memory-pinned-note{color:#d4ad80;font-size:11px;margin-top:12px}
+.memory-knowledge{padding:10px 0;border-bottom:1px solid #443830}
+.memory-knowledge strong{color:#e4c1a9;font-size:12px}.memory-knowledge p{margin:5px 0 0;color:#cbbdb1;font-size:12px;line-height:1.6}
