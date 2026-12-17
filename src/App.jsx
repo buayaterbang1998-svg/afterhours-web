@@ -188,7 +188,7 @@ function App() {
   function deleteMessage(item, index) {
     if (item.streaming) return;
     const deleted = { chatKey, item, index };
-    setChats(prev => ({ ...prev, [chatKey]: (prev[chatKey] || []).filter(message => message.id !== item.id) }));
+    setChats(prev => ({ ...prev, [chatKey]: (prev[chatKey] || []).filter((message, messageIndex) => messageIndex !== index) }));
     setUndoEntry(deleted);
     if (editingMessageId === item.id) { setEditingMessageId(null); setMessageDraft(''); }
     setNotice('');
