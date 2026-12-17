@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Search, Send, Image as ImageIcon, Users, MessageCircle, Settings2, Trash2, Sparkles, ChevronDown, Menu, X, WandSparkles, Download, UserRound, Clock3, PanelLeftClose, Heart, Pencil, Check, AlertCircle, BookOpen } from 'lucide-react';
+import { Plus, Search, Send, Image as ImageIcon, Users, MessageCircle, Settings2, Trash2, Sparkles, ChevronDown, Menu, X, WandSparkles, Download, Upload, UserRound, Clock3, PanelLeftClose, Heart, Pencil, Check, AlertCircle, BookOpen } from 'lucide-react';
 
 const API_BASE = 'https://api.apisfreellm.com/v1'; // Change this one constant if the chat API base URL changes.
 const CHAT_MODEL = 'free-ai';
@@ -171,6 +171,9 @@ function App() {
   const [showImagePrompt, setShowImagePrompt] = useState(false);
   const [showGroupPicker, setShowGroupPicker] = useState(false);
   const [showJumpPicker, setShowJumpPicker] = useState(false);
+  const [showBackupManager, setShowBackupManager] = useState(false);
+  const [restorePreview, setRestorePreview] = useState(null);
+  const backupInputRef = useRef(null);
   const [jumpLocation, setJumpLocation] = useState('');
   const [jumpCastIds, setJumpCastIds] = useState([]);
   const bottomRef = useRef(null);
@@ -977,9 +980,65 @@ function App() {
     setChats(prev => ({ ...prev, [chatKey]: [] }));
   }
   function exportMemory() {
-    const data = { characters, chats, storyMemories, activeStoryKey, exportedAt: new Date().toISOString() };
+    const data = {
+      app: 'Afterhours',
+      backupVersion: 1,
+      exportedAt: new Date().toISOString(),
+      characters, chats, storyMemories, activeId, groupIds, activeStoryKey, mode,
+      playerName, playerDescription, roleplayLanguage, sceneImages,
+      imagePrefs: { provider: imagePrefs.provider, model: imagePrefs.model, size: imagePrefs.size }
+    };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'afterhours-memory.json'; a.click(); URL.revokeObjectURL(url);
+    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `afterhours-backup-${new Date().toISOString().slice(0,10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice('Backup downloaded. Keep a copy somewhere safe, outside this browser.');
+  }
+  function readBackupFile(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.json')) { setNotice('Please choose an Afterhours JSON backup file.'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result || ''));
+        if (!data || !Array.isArray(data.characters) || !data.chats || typeof data.chats !== 'object' || Array.isArray(data.chats)) throw new Error('This file does not look like a valid Afterhours backup.');
+        if (!data.characters.every(c => c && typeof c.id === 'string' && typeof c.name === 'string')) throw new Error('The backup contains invalid character records.');
+        const preview = {
+          data,
+          fileName: file.name,
+          characterCount: data.characters.length,
+          chatCount: Object.keys(data.chats).length,
+          messageCount: Object.values(data.chats).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0),
+          memoryCount: data.storyMemories && typeof data.storyMemories === 'object' ? Object.keys(data.storyMemories).length : 0,
+          imageCount: data.sceneImages && typeof data.sceneImages === 'object' ? Object.values(data.sceneImages).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0) : 0,
+          exportedAt: data.exportedAt || ''
+        };
+        setRestorePreview(preview);
+      } catch (error) { setNotice(error.message || 'Could not read this backup file.'); }
+    };
+    reader.onerror = () => setNotice('Could not read the selected file.');
+    reader.readAsText(file);
+  }
+  function restoreBackup() {
+    if (!restorePreview?.data) return;
+    const data = restorePreview.data;
+    try {
+      const snapshot = localStorage.getItem(STORE_KEY);
+      if (snapshot) localStorage.setItem('afterhours-pre-restore-backup', snapshot);
+      setCharacters(data.characters);
+      setChats(data.chats);
+      setStoryMemories(data.storyMemories && typeof data.storyMemories === 'object' ? data.storyMemories : {});
+      setActiveId(data.activeId && data.characters.some(c => c.id === data.activeId) ? data.activeId : data.characters[0]?.id || 'maya');
+      setGroupIds(Array.isArray(data.groupIds) ? data.groupIds.filter(id => data.characters.some(c => c.id === id)) : []);
+      setActiveStoryKey(typeof data.activeStoryKey === 'string' ? data.activeStoryKey : '');
+      setMode(data.mode === 'group' ? 'group' : 'single');
+      setPlayerName(typeof data.playerName === 'string' ? data.playerName : 'You');
+      setPlayerDescription(typeof data.playerDescription === 'string' ? data.playerDescription : '');
+      setRoleplayLanguage(data.roleplayLanguage === 'id' ? 'id' : 'en');
+      setSceneImages(data.sceneImages && typeof data.sceneImages === 'object' ? data.sceneImages : {});
+      if (data.imagePrefs && typeof data.imagePrefs === 'object') setImagePrefs(current => ({ ...current, provider: data.imagePrefs.provider || current.provider, model: data.imagePrefs.model || current.model, size: data.imagePrefs.size || current.size }));
+      setRestorePreview(null);
+      setShowBackupManager(false);
+      setNotice('Backup restored. Your previous browser data was saved as a safety snapshot before the restore.');
+    } catch (error) { setNotice('Restore could not be completed: ' + (error.message || error)); }
   }
   function toggleGroup(id) {
     setGroupIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
@@ -1019,14 +1078,14 @@ function App() {
       </div>
       <div className="side-section scene-section"><div className="section-heading">PLAY MODES</div>
         <button className={`nav-row ${mode === 'group' ? 'nav-selected' : ''}`} onClick={() => setShowGroupPicker(true)}><Users size={17}/><span>Group roleplay</span><span className="nav-count">{groupIds.length}</span></button>
-        <button className="nav-row" onClick={exportMemory}><Clock3 size={17}/><span>Export memory</span></button>
+        <button className="nav-row" onClick={() => { setShowBackupManager(true); setRestorePreview(null); }}><Download size={17}/><span>Backup &amp; Restore</span></button>
       </div>
-      <div className="sidebar-bottom"><div className="profile-mini"><div className="profile-orb">Y</div><div><strong>Your world</strong><small>Saved on this device</small></div><button className="icon-btn" title="Export character and chat memory" onClick={exportMemory}><Settings2 size={17}/></button></div><div className="local-note">Private local history · No account required</div></div>
+      <div className="sidebar-bottom"><div className="profile-mini"><div className="profile-orb">Y</div><div><strong>Your world</strong><small>Saved on this device</small></div><button className="icon-btn" title="Backup & Restore" onClick={() => { setShowBackupManager(true); setRestorePreview(null); }}><Settings2 size={17}/></button></div><div className="local-note">Private local history · No account required</div></div>
     </aside>
     {mobileSidebar && <button className="scrim" aria-label="Close menu" onClick={() => setMobileSidebar(false)}/>}
 
     <main className="main-panel">
-      <header className="topbar"><div className="top-left"><button className="icon-btn menu-btn" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div className="breadcrumb">Stories <span>/</span> <b>{mode === 'group' ? 'Group scene' : 'Character chat'}</b></div></div><div className="top-actions"><span className="status-pill"><i/> AI CONNECTED</span><label className="soft-btn" style={{display:'flex',alignItems:'center',gap:6,padding:'7px 9px',fontSize:12}}>Roleplay language<select aria-label="Roleplay language" value={roleplayLanguage} onChange={e => changeRoleplayLanguage(e.target.value)} disabled={translationBusy} style={{background:'transparent',color:'inherit',border:0,font:'inherit',maxWidth:105}}><option value="en">English</option><option value="id">Bahasa Indonesia</option></select>{translationBusy && <small style={{fontSize:10,opacity:.8}}> Translating…</small>}</label><button className="soft-btn memory-open-btn" title="Story memory" onClick={() => setShowStoryMemory(true)}><BookOpen size={15}/> Memory</button><button className="icon-btn" title="Export memory" onClick={exportMemory}><Download size={17}/></button></div></header>
+      <header className="topbar"><div className="top-left"><button className="icon-btn menu-btn" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div className="breadcrumb">Stories <span>/</span> <b>{mode === 'group' ? 'Group scene' : 'Character chat'}</b></div></div><div className="top-actions"><span className="status-pill"><i/> AI CONNECTED</span><label className="soft-btn" style={{display:'flex',alignItems:'center',gap:6,padding:'7px 9px',fontSize:12}}>Roleplay language<select aria-label="Roleplay language" value={roleplayLanguage} onChange={e => changeRoleplayLanguage(e.target.value)} disabled={translationBusy} style={{background:'transparent',color:'inherit',border:0,font:'inherit',maxWidth:105}}><option value="en">English</option><option value="id">Bahasa Indonesia</option></select>{translationBusy && <small style={{fontSize:10,opacity:.8}}> Translating…</small>}</label><button className="soft-btn memory-open-btn" title="Story memory" onClick={() => setShowStoryMemory(true)}><BookOpen size={15}/> Memory</button><button className="icon-btn" title="Backup & Restore" onClick={() => { setShowBackupManager(true); setRestorePreview(null); }}><Download size={17}/></button></div></header>
       <section className="chat-area">
         <div className="chat-heading"><div className="heading-person">{mode === 'group' ? <div className="group-avatars">{selectedCast.slice(0,3).map(c => <div key={c.id} className="tiny-avatar">{c.image ? <img src={c.image} alt=""/> : c.name[0]}</div>)}</div> : <div className="large-avatar">{activeCharacter?.image ? <img src={activeCharacter.image} alt=""/> : activeCharacter?.name?.split(' ').map(x => x[0]).slice(0,2).join('')}</div>}<div><h1>{headerTitle}</h1><p>{headerSub}</p></div></div><div className="heading-actions">{mode === 'single' && activeCharacter && <button className="soft-btn" onClick={() => beginEdit(activeCharacter)}><Pencil size={15}/> Edit</button>}<button className="soft-btn" onClick={() => { setImageKind('portrait'); setImagePrompt(''); setShowImagePrompt(v => !v); }}><ImageIcon size={15}/> Portrait</button><button className="soft-btn" onClick={() => { setImageKind('scene'); setImagePrompt(''); setShowImagePrompt(true); }}><WandSparkles size={15}/> Scene</button><button className="icon-btn" title="Clear conversation" onClick={clearCurrentChat}><Trash2 size={16}/></button></div></div>
         {mode === 'group' && <div className="group-banner"><Users size={16}/> <span>In this scene: {selectedCast.map(c => c.name).join(', ')}</span><button onClick={() => setShowGroupPicker(true)}>Add / manage people</button></div>}
@@ -1049,6 +1108,20 @@ function App() {
       </section>
     </main>
 
+    {showBackupManager && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) { setShowBackupManager(false); setRestorePreview(null); } }}>
+      <div className="modal backup-modal">
+        <div className="modal-header"><div><div className="eyebrow">YOUR DATA · STORED LOCALLY</div><h2>Backup &amp; Restore</h2><p>Save your Afterhours world to a JSON file, or restore it on this device.</p></div><button className="icon-btn" onClick={() => { setShowBackupManager(false); setRestorePreview(null); }}><X size={18}/></button></div>
+        {!restorePreview ? <>
+          <div className="backup-section"><div className="backup-icon"><Download size={20}/></div><div><strong>Download a full backup</strong><p>Includes characters, conversations, group stories, story memories, scene images, and basic preferences.</p><button className="primary-btn" onClick={exportMemory}><Download size={15}/> Download JSON backup</button></div></div>
+          <div className="backup-section"><div className="backup-icon"><Upload size={20}/></div><div><strong>Restore from a JSON file</strong><p>Choose an Afterhours backup from your phone. The file is checked before anything changes.</p><input ref={backupInputRef} type="file" accept=".json,application/json" onChange={e => { readBackupFile(e.target.files?.[0]); e.target.value = ''; }} style={{display:'none'}}/><button className="soft-btn" onClick={() => backupInputRef.current?.click()}><Upload size={15}/> Choose backup file</button></div></div>
+          <p className="backup-safety-note">Before restoring, Afterhours automatically saves your current browser data as a temporary safety snapshot. Restore replaces the current Afterhours data on this device. It does not upload your backup anywhere. Image API keys are never included in backup files.</p>
+        </> : <>
+          <div className="backup-preview"><div className="eyebrow">BACKUP FOUND</div><strong>{restorePreview.fileName}</strong>{restorePreview.exportedAt && <small>Created: {new Date(restorePreview.exportedAt).toLocaleString()}</small>}<div className="backup-stats"><span><b>{restorePreview.characterCount}</b> characters</span><span><b>{restorePreview.chatCount}</b> conversations</span><span><b>{restorePreview.messageCount}</b> messages</span><span><b>{restorePreview.memoryCount}</b> story memories</span><span><b>{restorePreview.imageCount}</b> scene images</span></div></div>
+          <p className="backup-warning">Restoring will replace the current characters, chats, memories, and scene images on this device. A safety snapshot of the current data will be saved first.</p>
+          <div className="modal-actions"><button className="soft-btn" onClick={() => setRestorePreview(null)}>Choose another file</button><button className="primary-btn" onClick={restoreBackup}>Restore this backup</button></div>
+        </>}
+      </div>
+    </div>}
     {showStoryMemory && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowStoryMemory(false); }}>
       <div className="modal story-memory-modal">
         <div className="modal-header"><div><div className="eyebrow">CONTINUITY NOTES</div><h2>What this story remembers</h2><p>{(currentMemory().chapters || []).length} chapters · {(currentMemory().facts || []).length} facts · saved on this device</p></div><button className="icon-btn" onClick={() => setShowStoryMemory(false)}><X size={18}/></button></div>
