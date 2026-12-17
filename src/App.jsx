@@ -734,21 +734,57 @@ function App() {
         if (!finished && job.status !== 'succeeded' && job.status !== 'completed') {
           throw new Error('Kyrune is still processing this image. Please try again later.');
         }
-        const imageUrl = job.images?.[0]?.url || job.result?.images?.[0]?.url;
-        if (!imageUrl) throw new Error('Kyrune finished but returned no image URL.');
-        setNotice('Kyrune finished. Retrieving your image…');
-        const imageResponse = await fetch(`${worker}/kyrune/image?url=${encodeURIComponent(imageUrl)}`);
+        const findImageUrl = (value, depth = 0) => {
+          if (!value || depth > 6) return null;
+          if (typeof value === 'string') {
+            return value.startsWith('https://') || value.startsWith('data:image/') ? value : null;
+          }
+          if (Array.isArray(value)) {
+            for (const item of value) {
+              const found = findImageUrl(item, depth + 1);
+              if (found) return found;
+            }
+            return null;
+          }
+          if (typeof value === 'object') {
+            const preferred = ['url', 'image_url', 'imageUrl', 'output_url', 'file_url', 'download_url', 'image', 'images', 'result', 'output', 'data'];
+            for (const key of preferred) {
+              if (value[key] !== undefined) {
+                const found = findImageUrl(value[key], depth + 1);
+                if (found) return found;
+              }
+            }
+            for (const [key, item] of Object.entries(value)) {
+              if (!preferred.includes(key)) {
+                const found = findImageUrl(item, depth + 1);
+                if (found) return found;
+              }
+            }
+          }
+          return null;
+        };
+        const imageUrl = findImageUrl(job);
+        if (!imageUrl) {
+          const responseKeys = Object.keys(job || {}).join(', ') || 'none';
+          throw new Error(`Kyrune marked the job finished but returned no recognizable image URL. Response fields: ${responseKeys}. Please share this message so I can fix the response mapping.`);
+        }
+        if (imageUrl.startsWith('data:image/')) {
+          url = imageUrl;
+        } else {
+          setNotice('Kyrune finished. Retrieving your image…');
+          const imageResponse = await fetch(`${worker}/kyrune/image?url=${encodeURIComponent(imageUrl)}`);
         if (!imageResponse.ok) {
           const imageError = await imageResponse.json().catch(() => ({}));
           throw new Error(imageError.error || `Could not retrieve Kyrune image (${imageResponse.status}).`);
         }
-        const imageBlob = await imageResponse.blob();
-        url = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = () => reject(new Error('Could not read the generated Kyrune image.'));
-          reader.readAsDataURL(imageBlob);
-        });
+          const imageBlob = await imageResponse.blob();
+          url = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Could not read the generated Kyrune image.'));
+            reader.readAsDataURL(imageBlob);
+          });
+        }
       } else if (imagePrefs.provider === 'cloudflare') {
         setNotice('Visual director finished. FLUX.1 Schnell is rendering…');
         const response = await fetch('https://afterhours-image-api.buayaterbang1998.workers.dev', {
