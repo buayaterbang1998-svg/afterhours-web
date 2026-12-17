@@ -260,13 +260,25 @@ function App() {
   }
   function renderRoleplayBlocks(content) {
     const raw = String(content || '').trim();
-    const marker = /\\[(NARRATOR|CHARACTER\\s*:\\s*[^\\]\\r\\n]+)\\]/gi;
+    // Match the explicit speaker markers emitted by the roleplay system.
+    const marker = /\[(NARRATOR|CHARACTER\s*:\s*[^\]\r\n]+)\]/gi;
     const matches = [...raw.matchAll(marker)];
+    const findSpeaker = (name) => {
+      const normalized = String(name || '').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+      return [...selectedCast, ...characters].find(c =>
+        c.name?.toLocaleLowerCase().replace(/\s+/g, ' ').trim() === normalized
+      );
+    };
     if (!matches.length) {
-      const fallback = selectedCast[0];
+      const fallback = selectedCast[0] || characters[0];
       return <div className="roleplay-line character-line">
-        <div className="speaker-avatar" aria-hidden="true">{fallback?.image ? <img src={fallback.image} alt="" /> : (fallback?.name?.trim()?.[0] || '✦')}</div>
-        <div className="roleplay-bubble character-bubble"><div className="block-speaker">{fallback?.name || 'CHARACTER'}</div><div>{raw}</div></div>
+        <div className="speaker-avatar" aria-hidden="true">
+          {fallback?.image ? <img src={fallback.image} alt="" /> : (fallback?.name?.trim()?.[0] || '✦')}
+        </div>
+        <div className="roleplay-bubble character-bubble">
+          <div className="block-speaker">{fallback?.name || 'CHARACTER'}</div>
+          <div>{raw}</div>
+        </div>
       </div>;
     }
     const blocks = [];
@@ -282,21 +294,25 @@ function App() {
       if (/^NARRATOR$/i.test(labelText)) {
         blocks.push({ type: 'narrator', label: 'SCENE / NARRATOR', body });
       } else {
-        const name = labelText.replace(/^CHARACTER\\s*:\\s*/i, '').trim();
-        const normalized = name.toLocaleLowerCase().replace(/\\s+/g, ' ').trim();
-        const speaker = selectedCast.find(c => c.name?.toLocaleLowerCase().replace(/\\s+/g, ' ').trim() === normalized)
-          || characters.find(c => c.name?.toLocaleLowerCase().replace(/\\s+/g, ' ').trim() === normalized);
-        blocks.push({ type: 'character', label: name || speaker?.name || 'CHARACTER', speaker, body });
+        const name = labelText.replace(/^CHARACTER\s*:\s*/i, '').trim();
+        blocks.push({ type: 'character', label: name, speaker: findSpeaker(name), body });
       }
     });
     return blocks.map((block, idx) => block.type === 'narrator'
-      ? <div className="roleplay-line narrator-line" key={idx}><div className="roleplay-bubble narrator-bubble"><div className="block-speaker">{block.label}</div><div>{block.body}</div></div></div>
+      ? <div className="roleplay-line narrator-line" key={idx}>
+          <div className="roleplay-bubble narrator-bubble">
+            <div className="block-speaker">{block.label}</div><div>{block.body}</div>
+          </div>
+        </div>
       : <div className="roleplay-line character-line" key={idx}>
-          <div className="speaker-avatar" aria-hidden="true">{block.speaker?.image ? <img src={block.speaker.image} alt="" /> : (block.label.split(/\\s+/).map(word => word[0]).join('').slice(0, 2).toUpperCase() || '✦')}</div>
-          <div className="roleplay-bubble character-bubble"><div className="block-speaker">{block.label.toUpperCase()}</div><div>{block.body}</div></div>
+          <div className="speaker-avatar" aria-hidden="true">
+            {block.speaker?.image ? <img src={block.speaker.image} alt="" /> : (block.label.split(/\s+/).map(word => word[0]).join('').slice(0, 2).toUpperCase() || '✦')}
+          </div>
+          <div className="roleplay-bubble character-bubble">
+            <div className="block-speaker">{block.label.toUpperCase()}</div><div>{block.body}</div>
+          </div>
         </div>);
   }
-
   function currentMemory() { return storyMemories[chatKey] || { people: '', chapters: [], lastReply: '' }; }
 
   async function refreshStoryMemory(key, history, cast) {
