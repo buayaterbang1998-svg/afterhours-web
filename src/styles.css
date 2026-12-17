@@ -80,3 +80,35 @@ html{height:100%;background:#111116}body{min-height:100%;min-height:100dvh;overs
 .spoken-copy .block-speaker{margin-top:1px}
 .roleplay-block.narrator-block{display:block;margin-left:4px;padding:11px 14px;background:rgba(159,132,111,.12);border-left:3px solid #9b8170;border-radius:4px 10px 10px 4px;color:#c7b9ad;font-style:italic}
 @media(max-width:520px){.speaker-avatar{width:30px;height:30px;flex-basis:30px}.roleplay-block.spoken-block{gap:8px;padding:9px 10px}}
+
+
+/* Mobile reading fix: keep the site header above the chat and give messages
+   their own correctly-sized scroll area so the first lines never sit beneath it. */
+@media (max-width: 800px) {
+  .main-panel { min-height: 0; height: 100%; overflow: hidden; }
+  .topbar { position: relative; z-index: 3; flex: 0 0 57px; }
+  .chat-area { min-height: 0; height: 0; flex: 1 1 0; overflow: hidden; }
+  .chat-heading { position: relative; z-index: 2; flex: 0 0 auto; }
+  .messages-wrap {
+    position: relative;
+    z-index: 1;
+    flex: 1 1 0;
+    min-height: 0;
+    height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-top: 24px;
+    padding-bottom: 28px;
+    scroll-padding-top: 24px;
+    overscroll-behavior: contain;
+  }
+  .message-list { padding-top: 2px; }
+  .composer-area { position: relative; z-index: 2; flex: 0 0 auto; }
+}
+@media (max-width: 520px) {
+  .topbar { flex-basis: 55px; }
+  .chat-heading { padding-top: 14px; padding-bottom: 13px; }
+  .messages-wrap { padding-top: 22px; padding-bottom: 24px; }
+  .message { scroll-margin-top: 22px; }
+  .message-content { overflow-wrap: anywhere; }
+}
