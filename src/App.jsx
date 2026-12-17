@@ -138,6 +138,8 @@ function App() {
   const [showPlayerEditor, setShowPlayerEditor] = useState(false);
   const [imageKind, setImageKind] = useState('portrait');
   const [message, setMessage] = useState('');
+  const [replySuggestions, setReplySuggestions] = useState([]);
+  const [replyBusy, setReplyBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [mobileSidebar, setMobileSidebar] = useState(false);
   const [showCreator, setShowCreator] = useState(false);
@@ -305,6 +307,30 @@ function App() {
       setStoryMemories(prev => ({ ...prev, [key]: { people: String(parsed.people || old.people || ''), chapters: Array.isArray(parsed.chapters) ? parsed.chapters.slice(-9) : old.chapters, lastReply: String(parsed.lastReply || old.lastReply || ''), updatedAt: Date.now() } }));
     } catch (error) { console.warn('Story memory could not be refreshed:', error); }
     finally { setMemoryBusy(false); }
+  }
+
+  async function generateReplySuggestions() {
+    if (busy || replyBusy || !selectedCast.length) return;
+    const history = (chats[chatKey] || []).filter(m => !m.streaming && !m.error);
+    if (!history.length) { setNotice('Start the conversation first, then ask AI for reply ideas.'); return; }
+    setReplyBusy(true); setReplySuggestions([]); setNotice('');
+    const memory = storyMemories[chatKey];
+    const memoryPrompt = memory ? `\nSTORY MEMORY:\nPEOPLE: ${memory.people || ''}\nCHAPTERS: ${(memory.chapters || []).join('\n')}\nLAST REPLY: ${memory.lastReply || ''}` : '';
+    const cast = selectedCast.map(c => `${c.name}: ${c.personality}. ${c.background}`).join('\n');
+    const prompt = `You are a writing assistant helping the USER decide what their own roleplay character should say or do next. Read the recent conversation and story memory. Generate exactly 5 distinct reply options that fit the current moment and preserve the user's agency. Include a mix of: natural/casual, playful or witty, warm/emotional, bold/confident, and curious/story-driving. Each option should be concise, sound human, and be written ONLY as the user's possible message/action (never write other characters' replies). If an action is suitable, put it in *asterisks*. Do not decide the user's feelings. Return ONLY valid JSON: {"options":[{"tone":"Natural","text":"..."},{"tone":"Playful","text":"..."},{"tone":"Warm","text":"..."},{"tone":"Bold","text":"..."},{"tone":"Curious","text":"..."}]}.\nCAST:\n${cast}${memoryPrompt}`;
+    try {
+      const raw = await streamChat([
+        { role: 'system', content: 'You generate helpful, varied roleplay reply suggestions. Follow the requested JSON format exactly.' },
+        ...history.slice(-18).map(m => ({ role: m.role, content: m.content })),
+        { role: 'user', content: prompt }
+      ], () => {});
+      const cleaned = raw.replace(/\`\`\`(?:json)?/gi, '').replace(/\`\`\`/g, '').trim();
+      const parsed = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1));
+      const options = Array.isArray(parsed.options) ? parsed.options.slice(0, 5).filter(x => x && typeof x.text === 'string' && x.text.trim()).map((x, i) => ({ tone: String(x.tone || `Option ${i+1}`), text: x.text.trim() })) : [];
+      if (!options.length) throw new Error('The AI did not return usable reply options. Try again.');
+      setReplySuggestions(options);
+    } catch (error) { setNotice(`Could not create reply suggestions: ${error.message}`); }
+    finally { setReplyBusy(false); }
   }
 
   async function sendMessage(e) {
@@ -493,7 +519,7 @@ function App() {
           </div>)}<div ref={bottomRef}/></div>}
         </div>
         {notice && <div className="notice"><AlertCircle size={15}/><span>{notice}</span><button onClick={() => setNotice('')}><X size={14}/></button></div>}
-        <div className="composer-area"><form className="composer" onSubmit={sendMessage}><div className="composer-mode"><button type="button" className={composerMode === 'say' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('say')}>Say</button><button type="button" className={composerMode === 'do' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('do')}>Do</button><span>{composerMode === 'say' ? 'Write dialogue or speak to the scene' : 'Describe your character’s action'}</span></div><textarea ref={inputRef} value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(e); } }} placeholder={composerMode === 'do' ? 'Describe what your character does…' : (mode === 'group' ? 'Say something to the group…' : `Say something to ${activeCharacter?.name || 'your character'}…`)} rows={2}/><div className="composer-footer"><div className="composer-hint"> <span>↵</span> send <span className="hint-divider">·</span> shift + ↵ new line</div><div className="composer-buttons">{busy && <button type="button" className="soft-btn stop-btn" onClick={() => abortRef.current?.abort()}>Stop</button>}<button type="submit" className="send-btn" disabled={!message.trim() || busy}><Send size={16}/><span>{busy ? 'Thinking' : 'Send'}</span></button></div></div></form><div className="footer-disclaimer">AI-generated roleplay · Character memory and chats are stored locally in this browser</div></div>
+        <div className="composer-area"><form className="composer" onSubmit={sendMessage}><div className="composer-mode"><button type="button" className={composerMode === 'say' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('say')}>Say</button><button type="button" className={composerMode === 'do' ? 'composer-mode-active' : ''} onClick={() => setComposerMode('do')}>Do</button><span>{composerMode === 'say' ? 'Write dialogue or speak to the scene' : 'Describe your character’s action'}</span></div><textarea ref={inputRef} value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(e); } }} placeholder={composerMode === 'do' ? 'Describe what your character does…' : (mode === 'group' ? 'Say something to the group…' : `Say something to ${activeCharacter?.name || 'your character'}…`)} rows={2}/>{replySuggestions.length > 0 && <div className="reply-suggestions"><div className="reply-suggestions-heading">Choose a reply · tap to use it</div>{replySuggestions.map((option, index) => <button type="button" className="reply-suggestion" key={index} onClick={() => { setMessage(option.text); setReplySuggestions([]); inputRef.current?.focus(); }}><span>{option.tone}</span><strong>{option.text}</strong></button>)}<button type="button" className="reply-suggestions-close" onClick={() => setReplySuggestions([])}>Dismiss suggestions</button></div>}<div className="composer-footer"><div className="composer-hint"> <span>↵</span> send <span className="hint-divider">·</span> shift + ↵ new line</div><div className="composer-buttons"><button type="button" className="soft-btn" onClick={generateReplySuggestions} disabled={busy || replyBusy || !(chats[chatKey] || []).length}><Sparkles size={14}/>{replyBusy ? 'Thinking…' : 'AI suggest replies'}</button>{busy && <button type="button" className="soft-btn stop-btn" onClick={() => abortRef.current?.abort()}>Stop</button>}<button type="submit" className="send-btn" disabled={!message.trim() || busy}><Send size={16}/><span>{busy ? 'Thinking' : 'Send'}</span></button></div></div></form><div className="footer-disclaimer">AI-generated roleplay · Character memory and chats are stored locally in this browser</div></div>
       </section>
     </main>
 
