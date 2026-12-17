@@ -304,10 +304,13 @@ function App() {
     setBusy(true); setNotice('');
     updateChat(chatKey, current => current.slice(0, index + 1).map(m => m.id === replacementId ? { ...m, content: '', languageVersions: {}, streaming: true, error: false } : m));
     const controller = new AbortController(); abortRef.current = controller;
+    let regeneratedReply = '';
     try {
-      await streamChat(apiMessages, token => updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: m.content + token } : m)), controller.signal);
-      const completed = (chats[chatKey] || []).find(m => m.id === replacementId)?.content || '';
-      const formatted = await normalizeRoleplayReply(completed, selectedCast, roleplayLanguage, controller.signal);
+      await streamChat(apiMessages, token => {
+        regeneratedReply += token;
+        updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: m.content + token } : m));
+      }, controller.signal);
+      const formatted = await normalizeRoleplayReply(regeneratedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: formatted, streaming: false, languageVersions: { [roleplayLanguage]: formatted }, edited: false } : m));
     } catch (error) {
       updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, streaming: false, error: true, content: m.content || `Could not regenerate: ${error.message}` } : m));
