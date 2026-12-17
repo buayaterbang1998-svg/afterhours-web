@@ -115,11 +115,14 @@ function characterSystem(characters, mode, playerName = 'You', playerDescription
   const playerRule = `The user plays as ${playerName || 'You'}. User character details: ${playerDescription || 'Not specified; let the user define themselves through their actions.'}. Never speak or act for this user character.`;
   const formatRule = `MANDATORY OUTPUT FORMAT — this is required, not optional. Separate every scene/narration/action paragraph from spoken dialogue. Start each narration/action block with [NARRATOR] on its own line. Start every character's dialogue/action block with [CHARACTER: Exact Character Name] on its own line. Example: [NARRATOR] The rain taps against the window.\\n[CHARACTER: Maya Chen] “You came back.”\\n[NARRATOR] She looks away, hiding a smile.\\n[CHARACTER: Alex Rivera] “I told you I would.” Never combine narration and spoken dialogue in one block. In group scenes, give every speaker their own correctly named block. Use both narrator and character blocks whenever the response contains both. Do not add labels for the user's messages. Do not write the user's thoughts, words, or actions.`;
   const groupRule = mode === 'group'
-    ? `This is a multi-character scene. Write dialogue and actions for the characters in the cast. Keep each voice distinct. Characters may react to one another, but do not make every character speak in every turn. Never write the user's dialogue, thoughts, or actions for them.`
+    ? `This is an active ensemble scene with ${characters.length} selected characters. Treat every selected character as present unless the scene establishes otherwise. Keep each voice distinct and let characters speak directly to one another, not only to the user. When three or more characters are present and the situation calls for it, include three or more distinct speakers in the SAME turn. Do not stop B and C's conversation just because A enters or interrupts: preserve their ongoing exchange while A can question, react, interrupt, or address either of them. Let dialogue overlap naturally through short alternating speaker blocks; never merge different speakers into one block. Do not force every character to speak if it would feel unnatural, but never impose a two-speaker limit. Never write the user's dialogue, thoughts, or actions for them.`
     : `Stay in character as ${characters[0]?.name || 'the character'}. Write natural dialogue and concise, vivid actions. Never write the user's dialogue, thoughts, or actions for them.`;
+  const intimacyRule = `ADULT ROMANCE AND INTIMACY: All intimate participants must be clearly established adults (18+). When the story calls for intimacy, make the scene emotionally vivid and sensual through atmosphere, pacing, closeness, body language, breath, pauses, affectionate or tense reactions, and expressive non-graphic sounds such as sighs or gasps. Keep sexual activity non-graphic and do not describe explicit sexual acts or anatomy. Preserve consent and each character's distinct reactions and dialogue. If any participant's adult age is unclear or under 18, keep the scene non-sexual.`;
   const languageRule = language === 'id' ? 'LANGUAGE: Write in fluent, natural, everyday Bahasa Indonesia as a native Indonesian speaker would actually speak. Do not translate English sentence structures literally. Choose aku/kamu, gue/lo, saya/Anda, or omit pronouns according to the character, relationship, setting, and mood; never force slang. Use natural Indonesian word order, particles, and rhythm. Avoid textbook phrasing, stiff diction, awkward repetition, and unnecessary English. Keep each character’s established voice; a formal character may remain formal. Narration must also read naturally in Indonesian.' : 'LANGUAGE: Write in natural, conversational English.';
-  const pacingRule = `REPLY LENGTH AND PACING: Keep each turn compact, like a mobile character-chat speech bubble. Aim for 2–4 sentences total and about 70–100 words maximum; use fewer when the moment needs less. Keep narration to one brief sentence or omit it when unnecessary. Give each speaking character one concise line. In group scenes, normally let no more than two characters speak in one turn. Do not repeat context, recap previous events, over-explain feelings, stack multiple paragraphs, or narrate every tiny movement. End with a natural opening for the user to respond. Be complete, not abrupt: never cut a sentence off just to meet a length target.`;
-  return `You are the roleplay engine for a fictional interactive story. Create immersive, character-led scenes with natural dialogue, continuity, emotional nuance, and sensory details. Respect the user's agency: never decide what the user says, thinks, feels, or does. Avoid repetitive disclaimers and do not break character unless asked. All characters in this story are fictional adults. Keep the scene consistent with the established setting and character facts.\n\n${languageRule}\n\n${pacingRule}\n\n${groupRule}\n\n${formatRule}\n\n${playerRule}\n\nCAST\n${cast}\n\nThe user may steer the genre, tone, pacing, and scene. Follow their creative direction within the service's applicable usage rules.`;
+  const pacingRule = mode === 'group'
+    ? `REPLY LENGTH AND PACING: Keep group turns readable on mobile but allow the ensemble to feel alive. Aim for 4–7 short sentences and about 100–160 words when several characters are actively involved; use fewer when appropriate. Let each relevant speaker have their own concise line, including three or more speakers when the scene needs them. Preserve simultaneous conversational threads with alternating speaker blocks. Keep narration purposeful and concise. Do not repeat context or recap previous events. End with a natural opening for the user to respond. Never cut a sentence off.`
+    : `REPLY LENGTH AND PACING: Keep each turn compact, like a mobile character-chat speech bubble. Aim for 2–4 sentences and about 70–100 words maximum; use fewer when the moment needs less. Keep narration brief. Do not repeat context, recap previous events, or over-explain feelings. End with a natural opening for the user to respond. Never cut a sentence off.`;
+  return `You are the roleplay engine for a fictional interactive story. Create immersive, character-led scenes with natural dialogue, continuity, emotional nuance, and sensory details. Respect the user's agency: never decide what the user says, thinks, feels, or does. Avoid repetitive disclaimers and do not break character unless asked. All characters in this story are fictional adults. Keep the scene consistent with the established setting and character facts.\n\n${languageRule}\n\n${pacingRule}\n\n${groupRule}\n\n${intimacyRule}\n\n${formatRule}\n\n${playerRule}\n\nCAST\n${cast}\n\nThe user may steer the genre, tone, pacing, and scene. Follow their creative direction within the service's applicable usage rules.`;
 }
 
 function App() {
@@ -313,7 +316,7 @@ function App() {
       await streamChat(apiMessages, token => {
         regeneratedReply += token;
         updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: m.content + token } : m));
-      }, controller.signal, { maxTokens: mode === 'group' ? 180 : 140 });
+      }, controller.signal, { maxTokens: mode === 'group' ? 300 : 160 });
       const formatted = await normalizeRoleplayReply(regeneratedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(chatKey, current => current.map(m => m.id === replacementId ? { ...m, content: formatted, streaming: false, languageVersions: { [roleplayLanguage]: formatted }, edited: false } : m));
     } catch (error) {
@@ -496,7 +499,7 @@ function App() {
       await streamChat(apiMessages, token => {
         generatedReply += token;
         updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m));
-      }, controller.signal, { maxTokens: mode === 'group' ? 180 : 140 });
+      }, controller.signal, { maxTokens: mode === 'group' ? 300 : 160 });
       generatedReply = await normalizeRoleplayReply(generatedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...nextHistory, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
@@ -528,7 +531,7 @@ function App() {
       await streamChat([{ role: 'system', content: system }, ...prior.slice(-28).map(m => ({ role: m.role, content: m.content })), { role: 'user', content: instruction }], token => {
         generatedReply += token;
         updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content + token } : m));
-      }, controller.signal, { maxTokens: mode === 'group' ? 180 : 140 });
+      }, controller.signal, { maxTokens: mode === 'group' ? 300 : 160 });
       generatedReply = await normalizeRoleplayReply(generatedReply, selectedCast, roleplayLanguage, controller.signal);
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...prior, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
@@ -573,7 +576,7 @@ function App() {
       await streamChat([{ role: 'system', content: system }, ...prior.slice(-28).map(m => ({ role: m.role, content: m.content })), { role: 'user', content: instruction }], token => {
         generatedReply += token;
         setChats(prev => ({ ...prev, [targetKey]: (prev[targetKey] || []).map(m => m.id === assistantId ? { ...m, content: m.content + token } : m) }));
-      }, controller.signal, { maxTokens: targetMode === 'group' ? 180 : 140 });
+      }, controller.signal, { maxTokens: targetMode === 'group' ? 300 : 160 });
       generatedReply = await normalizeRoleplayReply(generatedReply, targetCast, roleplayLanguage, controller.signal);
       setChats(prev => ({ ...prev, [targetKey]: (prev[targetKey] || []).map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m) }));
       refreshStoryMemory(targetKey, [...prior, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], targetCast);
