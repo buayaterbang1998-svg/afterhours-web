@@ -735,9 +735,12 @@ function App() {
           throw new Error('Kyrune is still processing this image. Please try again later.');
         }
         const findImageUrl = (value, depth = 0) => {
-          if (!value || depth > 6) return null;
+          if (value === null || value === undefined || depth > 12) return null;
           if (typeof value === 'string') {
-            return value.startsWith('https://') || value.startsWith('data:image/') ? value : null;
+            const candidate = value.trim();
+            if (candidate.startsWith('https://') || candidate.startsWith('data:image/')) return candidate;
+            if (/^\/?gen\/v1\/images\/file\//i.test(candidate)) return `https://kyrune.red/${candidate.replace(/^\/+/, '')}`;
+            return null;
           }
           if (Array.isArray(value)) {
             for (const item of value) {
@@ -747,7 +750,7 @@ function App() {
             return null;
           }
           if (typeof value === 'object') {
-            const preferred = ['url', 'image_url', 'imageUrl', 'output_url', 'file_url', 'download_url', 'image', 'images', 'result', 'output', 'data'];
+            const preferred = ['url', 'image_url', 'imageUrl', 'src', 'uri', 'output_url', 'file_url', 'download_url', 'path', 'file', 'image', 'images', 'result', 'output', 'data'];
             for (const key of preferred) {
               if (value[key] !== undefined) {
                 const found = findImageUrl(value[key], depth + 1);
@@ -763,10 +766,15 @@ function App() {
           }
           return null;
         };
-        const imageUrl = findImageUrl(job);
+        const imageUrl = findImageUrl(job?.images) || findImageUrl(job);
         if (!imageUrl) {
           const responseKeys = Object.keys(job || {}).join(', ') || 'none';
-          throw new Error(`Kyrune marked the job finished but returned no recognizable image URL. Response fields: ${responseKeys}. Please share this message so I can fix the response mapping.`);
+          const imageList = Array.isArray(job?.images) ? job.images : [];
+          const firstImage = imageList[0];
+          const imageDetails = firstImage && typeof firstImage === 'object'
+            ? `first image fields: ${Object.keys(firstImage).join(', ') || 'none'}`
+            : `images count: ${imageList.length}; first image type: ${typeof firstImage}`;
+          throw new Error(`Kyrune finished but its images field contained no supported URL. Response fields: ${responseKeys}; ${imageDetails}. Please share this message so I can fix the mapping.`);
         }
         if (imageUrl.startsWith('data:image/')) {
           url = imageUrl;
