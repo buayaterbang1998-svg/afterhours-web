@@ -541,11 +541,12 @@ function App() {
   }
 
   function isVisuallyIntenseScene(content) {
-    const cues = /\\b(kiss(?:es|ed|ing)?|make[- ]?out|passionate|intimate|sensual|seductive|desire|heated embrace|caress(?:es|ed)?|romantic tension|flirt(?:s|ing|ed)?)\\b|\\b(ciuman|mencium|berciuman|mesra|intim|sensual|menggoda|bergairah|memeluk erat|ketegangan romantis|rayuan)\\b/i;
+    const cues = /(kiss(?:es|ed|ing)?|make[- ]?out|passionate|intimate|sensual|seductive|desire|heated embrace|caress(?:es|ed)?|romantic tension|flirt(?:s|ing|ed)?|embrace|tender touch|whisper(?:s|ed|ing)?|ciuman|mencium|berciuman|mesra|intim|menggoda|bergairah|memeluk erat|ketegangan romantis|rayuan|sentuhan lembut|berbisik)/i;
     return cues.test(String(content || ''));
   }
   async function maybeGenerateAutoScene(reply, history, key, cast) {
     if (!autoSceneImages || imageBusy || !cast?.length || !isVisuallyIntenseScene(reply)) return;
+    setImageKind('scene');
     await generateImage({ kind: 'scene', messages: [...history, { role: 'assistant', content: reply }], cast, chatKey: key, automatic: true });
   }
 
