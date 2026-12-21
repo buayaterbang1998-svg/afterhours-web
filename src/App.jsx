@@ -802,8 +802,9 @@ function App() {
             models: [imagePrefs.model || 'Juggernaut XL'],
             params: (() => {
               const [requestedWidth, requestedHeight] = (imagePrefs.size || '1024x1024').split('x').map(Number);
-              const width = Math.max(512, Math.min(1024, Math.round((requestedWidth || 1024) / 64) * 64));
-              const height = Math.max(512, Math.min(1024, Math.round((requestedHeight || 1024) / 64) * 64));
+              const scale = Math.min(1, 1024 / Math.max(requestedWidth || 1024, requestedHeight || 1024));
+              const width = Math.max(512, Math.round(((requestedWidth || 1024) * scale) / 64) * 64);
+              const height = Math.max(512, Math.round(((requestedHeight || 1024) * scale) / 64) * 64);
               return { width, height, steps: 25, n: 1, cfg_scale: 6, karras: true };
             })(),
             nsfw: true,
