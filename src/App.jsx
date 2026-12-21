@@ -169,7 +169,7 @@ function App() {
   const [undoEntry, setUndoEntry] = useState(null);
   const [imagePrompt, setImagePrompt] = useState('');
   const [showImagePrompt, setShowImagePrompt] = useState(false);
-  const [autoSceneImages, setAutoSceneImages] = useState(true);
+  const [autoSceneImages, setAutoSceneImages] = useState(() => { try { return localStorage.getItem('afterhours-auto-scene-images') !== 'false'; } catch { return true; } });
   const [showGroupPicker, setShowGroupPicker] = useState(false);
   const [showJumpPicker, setShowJumpPicker] = useState(false);
   const [showBackupManager, setShowBackupManager] = useState(false);
