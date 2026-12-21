@@ -580,7 +580,6 @@ function App() {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...nextHistory, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
       acknowledgeCastEvents(key);
-      await maybeGenerateAutoScene(generatedReply, prior, key, selectedCast);
       await maybeGenerateAutoScene(generatedReply, nextHistory, key, selectedCast);
     } catch (error) {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || `I couldn't get a reply: ${error.message}`, error: true, streaming: false } : m));
@@ -615,6 +614,7 @@ function App() {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: generatedReply, streaming: false, languageVersions: { [roleplayLanguage]: generatedReply } } : m));
       refreshStoryMemory(key, [...prior, { id: assistantId, role: 'assistant', content: generatedReply, createdAt: Date.now() }], selectedCast);
       acknowledgeCastEvents(key);
+      await maybeGenerateAutoScene(generatedReply, prior, key, selectedCast);
     } catch (error) {
       updateChat(key, list => list.map(m => m.id === assistantId ? { ...m, content: m.content || "I couldn't continue the story: " + error.message, error: true, streaming: false } : m));
       setNotice(error.message);
